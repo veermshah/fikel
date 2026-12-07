@@ -45,10 +45,12 @@ async def stream(video_id: str, request: Request):
         info, upstream = await _open_upstream(video_id, request.headers.get("range"))
     except Exception as exc:
         log.warning("Stream extraction failed for %s: %s", video_id, exc)
-        raise HTTPException(status_code=502, detail=f"Could not extract audio: {exc}") from exc
-    if upstream.status_code >= 400:
-        await upstream.aclose()
-        raise HTTPException(status_code=502, detail=f"Upstream returned HTTP {upstream.status_code}")
+        info, upstream = None, None
+    if upstream is None or upstream.status_code >= 400:
+        if upstream is not None:
+            log.warning("Upstream returned HTTP %s for %s; falling back to a full download", upstream.status_code, video_id)
+            await upstream.aclose()
+        return await _serve_download(video_id)
     if state.worker is not None:
         state.worker.enqueue(video_id, paced=False)
     headers = {k: upstream.headers[k] for k in PASSTHROUGH_HEADERS if k in upstream.headers}
@@ -66,6 +68,10 @@ async def stream(video_id: str, request: Request):
 async def download(video_id: str):
     """Full audio file for offline storage on the device (also warms the server cache + analysis)."""
     check_video_id(video_id)
+    return await _serve_download(video_id, attachment=True)
+
+
+async def _serve_download(video_id: str, attachment: bool = False):
     try:
         path = await ensure_cached(video_id)
     except Exception as exc:
@@ -73,7 +79,7 @@ async def download(video_id: str):
         raise HTTPException(status_code=502, detail=f"Could not download audio: {exc}") from exc
     if state.worker is not None:
         state.worker.enqueue(video_id, paced=False)
-    return FileResponse(path, media_type=ytdlp.mime_for(path), filename=path.name)
+    return FileResponse(path, media_type=ytdlp.mime_for(path), filename=path.name if attachment else None)
 
 
 @router.get("/lyrics/{track_id}")
