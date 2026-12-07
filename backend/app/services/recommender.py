@@ -372,7 +372,7 @@ async def discover_weekly(session: AsyncSession, taste: Taste, exploration: floa
     await asyncio.gather(*jobs)
     reference = await taste_centroid(session, taste)
     await add_clap_neighbors(session, pool, reference, k=40)
-    known = {tid for tid, score in taste.track_scores.items() if score != 0}
+    known = set(taste.track_scores)
     scored = await score_pool(session, pool, taste, exploration, reference, exclude=known, rng=rng)
     result = diversify(scored, limit, per_artist=2)
     prefetch(result)
