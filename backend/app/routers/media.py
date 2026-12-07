@@ -34,6 +34,9 @@ async def _open_upstream(video_id: str, range_header: str | None, retry: bool = 
     return info, upstream
 
 
+IOS_PLAYABLE = {"m4a", "mp4", "mp3", "aac"}
+
+
 @router.get("/stream/{video_id}")
 async def stream(video_id: str, request: Request):
     """Range-capable audio stream for AVPlayer. Serves the local cache when present, else proxies YouTube."""
@@ -46,9 +49,9 @@ async def stream(video_id: str, request: Request):
     except Exception as exc:
         log.warning("Stream extraction failed for %s: %s", video_id, exc)
         info, upstream = None, None
-    if upstream is None or upstream.status_code >= 400:
+    if upstream is None or upstream.status_code >= 400 or info.ext not in IOS_PLAYABLE:
         if upstream is not None:
-            log.warning("Upstream returned HTTP %s for %s; falling back to a full download", upstream.status_code, video_id)
+            log.warning("Upstream HTTP %s (%s) for %s; serving a converted download", upstream.status_code, info.ext, video_id)
             await upstream.aclose()
         return await _serve_download(video_id)
     if state.worker is not None:
