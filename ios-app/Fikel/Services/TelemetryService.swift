@@ -20,7 +20,7 @@ final class TelemetryService {
                 do {
                     try await api.sendEvents([payload])
                 } catch {
-                    enqueue(payload)
+                    if Self.isRetryable(error) { enqueue(payload) }
                 }
             }
         } else {
@@ -31,6 +31,12 @@ final class TelemetryService {
     }
 
     private var pendingCount: Int { (try? context.fetchCount(FetchDescriptor<PendingEvent>())) ?? 0 }
+
+    /// Network failures, auth problems and server errors are worth retrying; other 4xx responses are not.
+    private static func isRetryable(_ error: Error) -> Bool {
+        guard case let APIError.http(code, _) = error else { return true }
+        return code >= 500 || [401, 403, 408, 429].contains(code)
+    }
 
     private func enqueue(_ payload: EventPayload) {
         context.insert(PendingEvent(payload))
@@ -49,6 +55,12 @@ final class TelemetryService {
                 pending.forEach(context.delete)
                 try? context.save()
             } catch {
+                guard Self.isRetryable(error) else {
+                    // the server will never accept this batch; drop it so newer events can sync
+                    pending.forEach(context.delete)
+                    try? context.save()
+                    continue
+                }
                 return // still offline; keep them for next time
             }
         }
