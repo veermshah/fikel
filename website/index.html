@@ -68,8 +68,8 @@
   .two { display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:start; }
   footer { border-top:1px solid var(--line); padding:40px 0; color:var(--muted); font-size:14px; }
   footer .wrap { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; }
-  .reveal { opacity:0; transform:translateY(18px); transition:opacity .7s ease, transform .7s ease; }
-  .reveal.in { opacity:1; transform:none; }
+  html.js .reveal { opacity:0; transform:translateY(18px); transition:opacity .7s ease, transform .7s ease; }
+  html.js .reveal.in { opacity:1; transform:none; }
   @media (max-width:900px) {
     .hero .wrap, .two { grid-template-columns:1fr; }
     .grid, .levels { grid-template-columns:1fr 1fr; }
@@ -78,7 +78,7 @@
     .phone { transform:none; }
   }
   @media (max-width:560px) { .grid, .levels, .flow, .stats { grid-template-columns:1fr; } }
-  @media (prefers-reduced-motion:reduce) { .reveal { opacity:1; transform:none; transition:none; } }
+  @media (prefers-reduced-motion:reduce) { html.js .reveal { opacity:1; transform:none; transition:none; } }
 </style>
 </head>
 <body>
@@ -209,6 +209,7 @@ open Fikel.xcodeproj
 </footer>
 
 <script>
+  document.documentElement.classList.add("js");
   const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
   document.querySelectorAll(".reveal").forEach((el, i) => { el.style.transitionDelay = `${(i % 4) * 60}ms`; io.observe(el); });
 </script>
