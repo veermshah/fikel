@@ -1,0 +1,105 @@
+TRACK = "aaaaaaaaaa1"
+OTHER = "bbbbbbbbbb2"
+
+
+def test_ping(client):
+    body = client.get("/api/ping").json()
+    assert body["status"] == "ok"
+    assert body["clap"]["enabled"] is False
+
+
+def test_token_required_when_configured(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "api_token", "s3cret")
+    assert client.get("/api/library").status_code == 401
+    assert client.get("/api/library", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.get("/api/library?token=s3cret").status_code == 200
+    assert client.get("/api/ping").status_code == 200
+
+
+def test_events_skip_classification_and_repeat(client):
+    events = [
+        {"track_id": TRACK, "type": "skip", "position": 5},
+        {"track_id": TRACK, "type": "skip", "position": 30, "duration": 200},
+        {"track_id": TRACK, "type": "play_complete"},
+        {"track_id": TRACK, "type": "play_complete"},
+    ]
+    recorded = client.post("/api/events", json={"events": events}).json()["recorded"]
+    assert [(e["type"], e["weight"]) for e in recorded] == [
+        ("skip_early", -0.5),
+        ("skip_mid", -0.15),
+        ("play_complete", 1.0),
+        ("repeat", 1.5),
+    ]
+
+
+def test_invalid_event(client):
+    assert client.post("/api/events", json={"track_id": TRACK, "type": "bogus"}).status_code == 422
+    assert client.post("/api/events", json={"track_id": "bad", "type": "like"}).status_code == 400
+
+
+def test_library_like_unlike(client):
+    client.put(f"/api/library/{TRACK}", json={"id": TRACK, "title": "Given Title", "artist": "Someone"})
+    tracks = client.get("/api/library").json()["tracks"]
+    assert [(t["id"], t["title"], t["liked"]) for t in tracks] == [(TRACK, "Given Title", True)]
+    client.delete(f"/api/library/{TRACK}")
+    assert client.get("/api/library").json()["tracks"] == []
+
+
+def test_playlist_crud(client):
+    created = client.post("/api/playlists", json={"name": "Road trip", "track_ids": [TRACK]})
+    assert created.status_code == 201
+    playlist_id = created.json()["id"]
+    added = client.post(f"/api/playlists/{playlist_id}/tracks", json={"track_ids": [OTHER]}).json()
+    assert [t["id"] for t in added["tracks"]] == [TRACK, OTHER]
+    updated = client.patch(f"/api/playlists/{playlist_id}", json={"name": "Night drive", "track_ids": [OTHER, TRACK]}).json()
+    assert updated["name"] == "Night drive"
+    assert [t["id"] for t in updated["tracks"]] == [OTHER, TRACK]
+    removed = client.delete(f"/api/playlists/{playlist_id}/tracks/{OTHER}").json()
+    assert [t["id"] for t in removed["tracks"]] == [TRACK]
+    assert client.get("/api/playlists").json()["playlists"][0]["track_count"] == 1
+    assert client.delete(f"/api/playlists/{playlist_id}").status_code == 204
+    assert client.get(f"/api/playlists/{playlist_id}").status_code == 404
+
+
+def test_home_cold_start_then_mixes(client):
+    assert client.get("/api/home").json()["needs_import"] is True
+    client.post(
+        "/api/events",
+        json={"events": [{"track_id": TRACK, "type": "like"}, {"track_id": TRACK, "type": "play_complete"}]},
+    )
+    home = client.get("/api/home?refresh=true").json()
+    ids = [m["id"] for m in home["mixes"]]
+    assert ids[0] == "discover-weekly"
+    assert "on-repeat" in ids and "daily-1" in ids
+    weekly = home["mixes"][0]["tracks"]
+    assert weekly and TRACK not in {t["id"] for t in weekly}
+    assert client.get("/api/mix/discover-weekly").json()["tracks"] == weekly
+
+
+def test_radio_excludes_seed_and_queue(client):
+    response = client.get(f"/api/radio/{TRACK}?limit=5&exclude=related0000")
+    tracks = response.json()["tracks"]
+    assert len(tracks) == 5
+    ids = {t["id"] for t in tracks}
+    assert TRACK not in ids and "related0000" not in ids
+    assert all(t["stream_url"] == f"/api/stream/{t['id']}" for t in tracks)
+
+
+def test_import_takeout(client):
+    import json
+
+    history = [
+        {"header": "YouTube Music", "title": "Watched Song One", "titleUrl": "https://music.youtube.com/watch?v=ccccccccc01",
+         "subtitles": [{"name": "Band - Topic"}], "time": "2026-11-01T10:00:00Z"},
+        {"header": "YouTube Music", "title": "Watched Song One", "titleUrl": "https://music.youtube.com/watch?v=ccccccccc01",
+         "subtitles": [{"name": "Band - Topic"}], "time": "2026-11-02T10:00:00Z"},
+        {"header": "YouTube", "title": "Watched a vlog", "titleUrl": "https://www.youtube.com/watch?v=ddddddddd01"},
+    ]
+    response = client.post(
+        "/api/import/youtube", files={"file": ("watch-history.json", json.dumps(history), "application/json")}
+    )
+    assert response.status_code == 202
+    assert response.json()["total"] == 1
+    assert client.post("/api/import/youtube").status_code == 400

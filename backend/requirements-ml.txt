@@ -1,0 +1,2 @@
+# torch is installed separately so the Docker build can choose the CPU or CUDA wheel index.
+transformers>=5.26,<6
