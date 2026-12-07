@@ -46,7 +46,7 @@ async def _get_json(url: str, params: dict | None = None):
     except httpx.HTTPError as exc:
         _trip(f"{type(exc).__name__} {exc}".strip())
         return None
-    if response.status_code in (204, 404):
+    if response.status_code in (204, 401, 403, 404):  # some popularity endpoints now require a token
         await cache.set(key, None, EMPTY_TTL)
         return None
     if response.status_code >= 500:
