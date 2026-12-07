@@ -121,9 +121,11 @@ struct PlaylistDetailView: View {
         Group {
             if let playlist {
                 TrackListView(title: playlist.name, subtitle: "\(playlist.trackCount) songs", tracks: playlist.tracks) { offsets in
-                    let removed = offsets.map { playlist.tracks[$0].id }
+                    let removed = offsets.sorted(by: >).map { ($0, playlist.tracks[$0].id) }
                     Task {
-                        for trackId in removed { self.playlist = try? await api.removeFromPlaylist(id, trackId: trackId) }
+                        for (index, trackId) in removed {
+                            self.playlist = try? await api.removeFromPlaylist(id, trackId: trackId, index: index)
+                        }
                     }
                 }
             } else if let error {

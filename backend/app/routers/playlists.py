@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -138,11 +138,24 @@ async def add_tracks(playlist_id: int, body: TrackIds, session: AsyncSession = D
 
 
 @router.delete("/{playlist_id}/tracks/{track_id}")
-async def remove_track(playlist_id: int, track_id: str, session: AsyncSession = Depends(get_session)):
+async def remove_track(
+    playlist_id: int,
+    track_id: str,
+    index: int | None = Query(default=None, ge=0, description="Remove only the entry at this position in the list"),
+    session: AsyncSession = Depends(get_session),
+):
     playlist = await _get(session, playlist_id)
-    await session.execute(
-        delete(PlaylistItem).where(PlaylistItem.playlist_id == playlist_id, PlaylistItem.track_id == track_id)
-    )
+    if index is None:
+        await session.execute(
+            delete(PlaylistItem).where(PlaylistItem.playlist_id == playlist_id, PlaylistItem.track_id == track_id)
+        )
+    else:
+        items = list(await session.scalars(
+            select(PlaylistItem).where(PlaylistItem.playlist_id == playlist_id).order_by(PlaylistItem.position)
+        ))
+        if index >= len(items) or items[index].track_id != track_id:
+            raise HTTPException(status_code=409, detail="Playlist changed; refresh and try again")
+        await session.delete(items[index])
     playlist.updated_at = utcnow()
     await session.commit()
     return await _detail(session, playlist)

@@ -178,8 +178,8 @@ final class APIClient {
         try await send("api/playlists/\(id)/tracks", method: "POST", body: ["track_ids": trackIds])
     }
 
-    func removeFromPlaylist(_ id: Int, trackId: String) async throws -> PlaylistDetail {
-        try await send(request("api/playlists/\(id)/tracks/\(trackId)", method: "DELETE"))
+    func removeFromPlaylist(_ id: Int, trackId: String, index: Int) async throws -> PlaylistDetail {
+        try await send(request("api/playlists/\(id)/tracks/\(trackId)", method: "DELETE", query: [.init(name: "index", value: String(index))]))
     }
 
     func renamePlaylist(_ id: Int, name: String) async throws -> PlaylistDetail {
