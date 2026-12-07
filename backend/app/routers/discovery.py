@@ -1,0 +1,101 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.routers.common import check_video_id, require_track
+from app.services import cache, recommender, ytmusic
+from app.services.tracks import serialize_track, serialize_tracks, upsert_many
+from app.state import state
+
+router = APIRouter(tags=["discovery"])
+
+Exploration = Query(0.35, ge=0.0, le=1.0, description="0 = comfort zone, 0.35 = discovery, 0.7 = deep cuts")
+
+
+@router.get("/home")
+async def home(exploration: float = Exploration, refresh: bool = False, session: AsyncSession = Depends(get_session)):
+    return await recommender.build_home(session, exploration, refresh)
+
+
+@router.get("/mix/{mix_id}")
+async def mix(mix_id: str):
+    home = await cache.get("home:latest")
+    for item in [] if home is cache.MISS else home["mixes"]:
+        if item["id"] == mix_id:
+            return item
+    raise HTTPException(status_code=404, detail="Mix not found; load /api/home first")
+
+
+@router.get("/radio/{track_id}")
+async def radio(
+    track_id: str,
+    exploration: float = Exploration,
+    limit: int = Query(25, ge=1, le=100),
+    exclude: str = Query("", description="Comma-separated track ids already queued"),
+    session: AsyncSession = Depends(get_session),
+):
+    seed = await require_track(session, track_id)
+    await session.commit()
+    excluded = {i for i in exclude.split(",") if i}
+    tracks = await recommender.radio(session, track_id, exploration, limit, excluded)
+    return {"seed": serialize_track(seed), "tracks": tracks}
+
+
+@router.get("/search")
+async def search(q: str = Query(min_length=1), limit: int = Query(10, ge=1, le=50), session: AsyncSession = Depends(get_session)):
+    results = await ytmusic.search_all(q, limit=limit)
+    songs = results.get("songs") or []
+    await upsert_many(session, songs)
+    await session.commit()
+    return {**results, "songs": await serialize_tracks(session, songs)}
+
+
+@router.get("/search/vibe")
+async def vibe_search(q: str = Query(min_length=1), limit: int = Query(25, ge=1, le=100), session: AsyncSession = Depends(get_session)):
+    """Natural-language search over the audio of analyzed tracks (CLAP). Falls back to text search."""
+    if state.clap_ready and state.index is not None and state.index.ntotal > 0:
+        return {"mode": "clap", "query": q, "tracks": await recommender.vibe_search(session, q, limit)}
+    songs = await ytmusic.search_songs(q, limit=limit)
+    await upsert_many(session, songs)
+    await session.commit()
+    return {"mode": "text", "query": q, "tracks": await serialize_tracks(session, songs)}
+
+
+@router.get("/tracks/{track_id}")
+async def track(track_id: str, session: AsyncSession = Depends(get_session)):
+    item = await require_track(session, track_id)
+    await session.commit()
+    return (await serialize_tracks(session, [item]))[0]
+
+
+async def _browse(session: AsyncSession, data: dict | None, key: str) -> dict:
+    if not data:
+        raise HTTPException(status_code=404, detail="Not found on YouTube Music")
+    tracks = data.get(key) or []
+    await upsert_many(session, tracks)
+    await session.commit()
+    return {**data, key: await serialize_tracks(session, tracks)}
+
+
+@router.get("/browse/album/{browse_id}")
+async def album(browse_id: str, session: AsyncSession = Depends(get_session)):
+    return await _browse(session, await ytmusic.album(browse_id), "tracks")
+
+
+@router.get("/browse/artist/{channel_id}")
+async def artist(channel_id: str, session: AsyncSession = Depends(get_session)):
+    return await _browse(session, await ytmusic.artist(channel_id), "songs")
+
+
+@router.get("/browse/playlist/{playlist_id}")
+async def playlist(playlist_id: str, session: AsyncSession = Depends(get_session)):
+    return await _browse(session, await ytmusic.playlist(playlist_id), "tracks")
+
+
+@router.post("/analyze/{track_id}", status_code=202)
+async def analyze(track_id: str):
+    check_video_id(track_id)
+    if state.worker is None:
+        raise HTTPException(status_code=503, detail="Analysis worker not running")
+    state.worker.enqueue(track_id, paced=False)
+    return {"queued": track_id, "queue_size": state.worker.queue.qsize()}

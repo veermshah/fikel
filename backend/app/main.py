@@ -1,0 +1,72 @@
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from sqlalchemy import update
+
+from app import __version__, db
+from app.auth import require_token
+from app.config import get_settings
+from app.models import ImportJob
+from app.routers import discovery, feedback, imports, media, playlists
+from app.services.analysis import AnalysisWorker
+from app.services.embeddings import ClapEncoder
+from app.services.http import close_client
+from app.services.vectors import VectorIndex
+from app.state import state
+from app.utils import utcnow
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    settings.ensure_dirs()
+    db.init_engine(f"sqlite+aiosqlite:///{settings.db_path}")
+    await db.create_all()
+    async with db.session_scope() as session:
+        await session.execute(
+            update(ImportJob)
+            .where(ImportJob.status.in_(("queued", "running")))
+            .values(status="failed", message="Interrupted by a server restart", finished_at=utcnow())
+        )
+        await session.commit()
+
+    state.index = VectorIndex(settings.vectors_dir / "clap.faiss")
+    state.encoder = ClapEncoder(settings.clap_model, settings.device, settings.models_dir) if settings.enable_clap else None
+    state.worker = AnalysisWorker()
+    state.worker.start()
+    try:
+        yield
+    finally:
+        await state.worker.stop()
+        state.index.save()
+        await close_client()
+        await db.dispose()
+
+
+app = FastAPI(title="Fikel", version=__version__, lifespan=lifespan)
+
+
+@app.get("/api/ping", tags=["health"])
+async def ping():
+    encoder = state.encoder
+    return {
+        "status": "ok",
+        "name": "fikel",
+        "version": __version__,
+        "auth_required": bool(get_settings().api_token),
+        "clap": {
+            "enabled": encoder is not None,
+            "available": state.clap_ready,
+            "loaded": bool(encoder and encoder.loaded),
+            "device": encoder.device if encoder else None,
+        },
+        "indexed_tracks": state.index.ntotal if state.index else 0,
+        "analysis_queue": state.worker.queue.qsize() if state.worker else 0,
+    }
+
+
+for router in (discovery.router, feedback.router, media.router, playlists.router, imports.router):
+    app.include_router(router, prefix="/api", dependencies=[Depends(require_token)])

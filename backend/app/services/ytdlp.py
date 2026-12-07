@@ -143,3 +143,7 @@ async def flat_playlist(url: str) -> tuple[str | None, list[dict]]:
             }
         )
     return info.get("title"), entries
+
+
+def forget_stream(video_id: str) -> None:
+    _stream_cache.pop(video_id, None)
