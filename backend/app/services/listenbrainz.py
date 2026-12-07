@@ -1,6 +1,7 @@
 """ListenBrainz public graph endpoints (no token needed), cached in SQLite."""
 
 import logging
+import time
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -20,6 +21,17 @@ SIMILAR_ARTISTS_ALGORITHM = (
 )
 CACHE_TTL = timedelta(days=7)
 EMPTY_TTL = timedelta(days=1)
+REQUEST_TIMEOUT = httpx.Timeout(8.0, connect=5.0)
+# When ListenBrainz is down, skip it for a while instead of making every home/radio request wait on timeouts.
+BACKOFF_SECONDS = 300.0
+_unavailable_until = 0.0
+
+
+def _trip(reason: str) -> None:
+    global _unavailable_until
+    if time.monotonic() >= _unavailable_until:
+        log.warning("ListenBrainz unavailable (%s); skipping it for %d s", reason, BACKOFF_SECONDS)
+    _unavailable_until = time.monotonic() + BACKOFF_SECONDS
 
 
 async def _get_json(url: str, params: dict | None = None):
@@ -27,13 +39,18 @@ async def _get_json(url: str, params: dict | None = None):
     hit = await cache.get(key)
     if hit is not cache.MISS:
         return hit
+    if time.monotonic() < _unavailable_until:
+        return None
     try:
-        response = await get_client().get(url, params=params)
+        response = await get_client().get(url, params=params, timeout=REQUEST_TIMEOUT)
     except httpx.HTTPError as exc:
-        log.warning("ListenBrainz request failed: %s", exc)
+        _trip(f"{type(exc).__name__} {exc}".strip())
         return None
     if response.status_code in (204, 404):
         await cache.set(key, None, EMPTY_TTL)
+        return None
+    if response.status_code >= 500:
+        _trip(f"HTTP {response.status_code}")
         return None
     if not response.is_success:
         log.warning("ListenBrainz %s returned %s", url, response.status_code)
