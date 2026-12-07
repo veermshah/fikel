@@ -3,12 +3,12 @@ import re
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app import __version__, db
 from app.auth import require_token
 from app.config import get_settings
-from app.models import ImportJob
+from app.models import Embedding, ImportJob, Track
 from app.routers import discovery, feedback, imports, media, playlists
 from app.services.analysis import AnalysisWorker
 from app.services.embeddings import ClapEncoder
@@ -50,6 +50,7 @@ async def lifespan(_app: FastAPI):
     state.encoder = ClapEncoder(settings.clap_model, settings.device, settings.models_dir) if settings.enable_clap else None
     state.worker = AnalysisWorker()
     state.worker.start()
+    await _requeue_missing_vectors()
     try:
         yield
     finally:
@@ -57,6 +58,20 @@ async def lifespan(_app: FastAPI):
         state.index.save()
         await close_client()
         await db.dispose()
+
+
+async def _requeue_missing_vectors() -> None:
+    """Re-analyze tracks whose vectors were added after the last index save (e.g. after an unclean shutdown)."""
+    async with db.session_scope() as session:
+        rows = await session.execute(select(Embedding.id, Embedding.track_id))
+        missing = [track_id for embedding_id, track_id in rows if state.index.get(embedding_id) is None]
+        if not missing:
+            return
+        await session.execute(update(Track).where(Track.id.in_(missing)).values(analyzed=False))
+        await session.commit()
+    logging.getLogger(__name__).info("Re-queueing %d tracks missing from the vector index", len(missing))
+    for track_id in missing:
+        state.worker.enqueue(track_id)
 
 
 app = FastAPI(title="Fikel", version=__version__, lifespan=lifespan)
