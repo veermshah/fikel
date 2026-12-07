@@ -1,0 +1,165 @@
+import SwiftUI
+
+struct ArtworkView: View {
+    let url: URL?
+    var size: CGFloat? = nil
+    var cornerRadius: CGFloat = 8
+    var placeholderKey = "fikel"
+
+    var body: some View {
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Theme.gradient(for: placeholderKey)
+                    Image(systemName: "music.note").font(.system(size: (size ?? 120) * 0.35, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+struct TrackRow: View {
+    @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
+    let track: Track
+    var showArtwork = true
+    var subtitle: String? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if showArtwork {
+                ArtworkView(url: track.artworkURL, size: 48, cornerRadius: 6, placeholderKey: track.id)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(player.current?.id == track.id ? Theme.accent : .primary)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if downloads.isDownloaded(track) {
+                        Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.accent)
+                    }
+                    Text(subtitle ?? track.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if let duration = track.duration {
+                Text(duration.mmss).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            TrackMenu(track: track) {
+                Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+        }
+        .contentShape(Rectangle())
+        .contextMenu { TrackMenuItems(track: track) }
+    }
+}
+
+struct TrackMenu<Label: View>: View {
+    let track: Track
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Menu { TrackMenuItems(track: track) } label: { label() }
+    }
+}
+
+struct TrackMenuItems: View {
+    @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
+    @State private var showingPlaylists = false
+    let track: Track
+
+    var body: some View {
+        Button { player.playNext(track) } label: { Label("Play Next", systemImage: "text.insert") }
+        Button { player.addToQueue(track) } label: { Label("Add to Queue", systemImage: "text.append") }
+        Button { player.startRadio(from: track) } label: { Label("Start Radio", systemImage: "dot.radiowaves.left.and.right") }
+        Button { player.toggleLike(track) } label: {
+            player.isLiked(track) ? Label("Unlike", systemImage: "heart.slash") : Label("Like", systemImage: "heart")
+        }
+        Button { AddToPlaylistPresenter.shared.track = track } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
+        if downloads.isDownloaded(track) {
+            Button(role: .destructive) { downloads.remove(track) } label: { Label("Remove Download", systemImage: "trash") }
+        } else {
+            Button { downloads.download(track) } label: { Label("Download", systemImage: "arrow.down.circle") }
+        }
+    }
+}
+
+/// Global presenter so any menu can open the add-to-playlist sheet hosted by RootView.
+@MainActor
+@Observable
+final class AddToPlaylistPresenter {
+    static let shared = AddToPlaylistPresenter()
+    var track: Track?
+}
+
+struct TrackListView: View {
+    @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
+    let title: String
+    var subtitle: String? = nil
+    var artworkURL: URL? = nil
+    let tracks: [Track]
+    var onDelete: ((IndexSet) -> Void)? = nil
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 14) {
+                    ArtworkView(url: artworkURL ?? tracks.first?.artworkURL, size: 220, cornerRadius: 16, placeholderKey: title)
+                        .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+                    VStack(spacing: 4) {
+                        Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                    }
+                    HStack(spacing: 12) {
+                        Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent)
+                        Button { player.play(tracks.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered)
+                        Button { downloads.download(tracks) } label: { Image(systemName: "arrow.down.circle") }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Download all")
+                    }
+                    .controlSize(.large)
+                    .disabled(tracks.isEmpty)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            Section {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                    TrackRow(track: track)
+                        .onTapGesture { player.play(tracks, startAt: index) }
+                }
+                .onDelete(perform: onDelete)
+            }
+        }
+        .listStyle(.plain)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct ErrorBanner: View {
+    let message: String
+    var retry: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(.secondary)
+            Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            if let retry { Button("Retry", action: retry).buttonStyle(.bordered) }
+        }
+        .padding()
+        .frame(maxWidth: .infinity)
+    }
+}

@@ -10,3 +10,4 @@ DerivedData/
 build/
 *.ipa
 *.xcodeproj/
+ios-app/build/
