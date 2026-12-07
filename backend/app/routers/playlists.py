@@ -39,6 +39,16 @@ async def _append(session: AsyncSession, playlist_id: int, track_ids: list[str])
         session.add(PlaylistItem(playlist_id=playlist_id, track_id=track_id, position=position))
 
 
+async def _resolve(session: AsyncSession, track_ids: list[str]) -> None:
+    """Fetch metadata for unknown tracks before writing playlist rows.
+
+    Lookups write to the cache on another connection, so commit after each one instead of holding SQLite's write lock.
+    """
+    for track_id in dict.fromkeys(track_ids):
+        await require_track(session, track_id)
+        await session.commit()
+
+
 async def _detail(session: AsyncSession, playlist: Playlist) -> dict:
     tracks = await _items(session, playlist.id)
     return {
@@ -80,6 +90,7 @@ async def list_playlists(session: AsyncSession = Depends(get_session)):
 
 @router.post("", status_code=201)
 async def create_playlist(body: PlaylistCreate, session: AsyncSession = Depends(get_session)):
+    await _resolve(session, body.track_ids)
     playlist = Playlist(name=body.name, description=body.description)
     session.add(playlist)
     await session.flush()
@@ -95,6 +106,7 @@ async def get_playlist(playlist_id: int, session: AsyncSession = Depends(get_ses
 
 @router.patch("/{playlist_id}")
 async def update_playlist(playlist_id: int, body: PlaylistUpdate, session: AsyncSession = Depends(get_session)):
+    await _resolve(session, body.track_ids or [])
     playlist = await _get(session, playlist_id)
     if body.name is not None:
         playlist.name = body.name
@@ -117,6 +129,7 @@ async def delete_playlist(playlist_id: int, session: AsyncSession = Depends(get_
 
 @router.post("/{playlist_id}/tracks")
 async def add_tracks(playlist_id: int, body: TrackIds, session: AsyncSession = Depends(get_session)):
+    await _resolve(session, body.track_ids)
     playlist = await _get(session, playlist_id)
     await _append(session, playlist_id, body.track_ids)
     playlist.updated_at = utcnow()
