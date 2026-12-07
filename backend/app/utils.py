@@ -87,6 +87,16 @@ def extract_video_id(url: str | None) -> str | None:
     return candidate if is_video_id(candidate) else None
 
 
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+def is_youtube_url(url: str | None) -> bool:
+    if not url:
+        return False
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() in YOUTUBE_HOSTS
+
+
 def extract_playlist_id(url: str | None) -> str | None:
     if not url:
         return None

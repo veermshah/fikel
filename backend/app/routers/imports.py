@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import ImportJob
 from app.services import importer
-from app.utils import extract_playlist_id
+from app.utils import extract_playlist_id, is_youtube_url
 
 router = APIRouter(prefix="/import", tags=["import"])
 
@@ -51,8 +51,8 @@ async def import_youtube(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         kind, source = "takeout", name
     elif url:
-        if not extract_playlist_id(url):
-            raise HTTPException(status_code=400, detail="URL does not contain a playlist id (list=...)")
+        if not is_youtube_url(url) or not extract_playlist_id(url):
+            raise HTTPException(status_code=400, detail="Use a YouTube or YouTube Music playlist URL (with list=...)")
         try:
             title, items = await importer.playlist_items(url)
         except Exception as exc:
