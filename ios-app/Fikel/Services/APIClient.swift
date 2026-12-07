@@ -59,6 +59,8 @@ final class APIClient {
         var items = query
         if includeToken, !token.isEmpty { items.append(URLQueryItem(name: "token", value: token)) }
         components.queryItems = items.isEmpty ? nil : items
+        // URLComponents leaves "+" alone, which servers decode as a space
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw APIError.invalidServerURL }
         return url
     }
