@@ -21,6 +21,7 @@ from app.utils import artist_key, clean_artist, extract_video_id, to_naive_utc, 
 log = logging.getLogger(__name__)
 
 TOP_ARTISTS_FOR_MBID = 25
+MAX_HISTORY_BYTES = 512 * 1024 * 1024
 
 
 def load_takeout(data: bytes, filename: str = "") -> list:
@@ -32,6 +33,8 @@ def load_takeout(data: bytes, filename: str = "") -> list:
                     "No watch-history.json found in the archive. In Google Takeout, choose JSON (not HTML) for history."
                 )
             names.sort(key=lambda n: ("music" not in n.lower(), len(n)))
+            if archive.getinfo(names[0]).file_size > MAX_HISTORY_BYTES:
+                raise ValueError("watch-history.json is larger than 512 MB")
             data = archive.read(names[0])
     try:
         entries = json.loads(data.decode("utf-8-sig"))
