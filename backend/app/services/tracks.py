@@ -15,6 +15,7 @@ async def upsert_track(session: AsyncSession, data: dict, overwrite: bool = Fals
     if track is None:
         track = Track(id=data["id"], title=data.get("title") or "Unknown", artist=data.get("artist") or "")
         session.add(track)
+        await session.flush()  # no ORM relationships, so make sure the row exists before dependent rows
     for name in FIELDS:
         value = data.get(name)
         if value in PLACEHOLDERS:
