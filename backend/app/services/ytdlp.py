@@ -5,6 +5,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yt_dlp
 
@@ -104,13 +105,25 @@ async def download(video_id: str) -> tuple[Path, dict | None]:
         directory = get_settings().audio_cache_dir
 
         def run() -> dict:
-            opts = {
-                **_base_opts(),
-                "outtmpl": str(directory / f"{video_id}.%(ext)s"),
-                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}],
-            }
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                return ydl.extract_info(watch_url(video_id), download=True)
+            # Publish the file only after conversion and tagging have finished.
+            with TemporaryDirectory(dir=directory) as staging:
+                opts = {
+                    **_base_opts(),
+                    "outtmpl": str(Path(staging) / f"{video_id}.%(ext)s"),
+                    "writethumbnail": True,
+                    "postprocessors": [
+                        {"key": "FFmpegExtractAudio", "preferredcodec": "m4a"},
+                        {"key": "FFmpegMetadata", "add_chapters": False, "add_metadata": True, "add_infojson": False},
+                        {"key": "EmbedThumbnail", "already_have_thumbnail": False},
+                    ],
+                }
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(watch_url(video_id), download=True)
+                audio = Path(staging) / f"{video_id}.m4a"
+                if not audio.is_file() or audio.stat().st_size == 0:
+                    raise RuntimeError(f"yt-dlp finished but no audio file was written for {video_id}")
+                audio.replace(directory / audio.name)
+                return info
 
         info = await asyncio.to_thread(run)
         path = cached_audio_path(video_id)
