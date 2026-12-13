@@ -199,7 +199,7 @@ def test_vibe_search_falls_back_to_listenbrainz_tags_then_text(client, monkeypat
     from app.services import listenbrainz, ytmusic
 
     async def recordings_for_tags(tags, count):
-        return [{"title": "Night Drive", "artist": "Example Artist"}] if tags == ["synthwave"] else []
+        return [{"title": "Night Drive", "artist": "Example Artist"}] if "phonk" in tags else []
 
     async def search_songs(query, limit):
         if query == "Night Drive Example Artist":
@@ -208,7 +208,7 @@ def test_vibe_search_falls_back_to_listenbrainz_tags_then_text(client, monkeypat
 
     monkeypatch.setattr(listenbrainz, "recordings_for_tags", recordings_for_tags)
     monkeypatch.setattr(ytmusic, "search_songs", search_songs)
-    tagged = client.get("/api/search/vibe", params={"q": "Synthwave"}).json()
+    tagged = client.get("/api/search/vibe", params={"q": "Aggressive gym phonk"}).json()
     assert tagged["mode"] == "tags"
     assert [track["id"] for track in tagged["tracks"]] == [TRACK]
     text = client.get("/api/search/vibe", params={"q": "unmatched tag"}).json()

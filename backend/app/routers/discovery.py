@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -97,9 +98,14 @@ async def vibe_search(q: str = Query(min_length=1), limit: int = Query(25, ge=1,
         if tracks:
             return {"mode": "clap", "query": q, "tracks": tracks}
 
+    # Keep exact multiword genres and also look for tags within descriptive prompts.
+    phrase = query.casefold()
+    words = re.findall(r"[\w-]+", phrase)[-4:]
+    pairs = [f"{left} {right}" for left, right in zip(words, words[1:])]
+    tags = list(dict.fromkeys([phrase, *pairs, *words]))
     try:
         async with asyncio.timeout(CATALOG_FALLBACK_TIMEOUT):
-            recordings = await listenbrainz.recordings_for_tags([query.casefold()], min(limit, CATALOG_FALLBACK_LIMIT))
+            recordings = await listenbrainz.recordings_for_tags(tags, min(limit, CATALOG_FALLBACK_LIMIT))
             songs = await resolve_recordings(recordings)
     except TimeoutError:
         songs = []
