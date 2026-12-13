@@ -14,6 +14,10 @@ engine: AsyncEngine | None = None
 SessionLocal: async_sessionmaker[AsyncSession] | None = None
 
 
+def _unicode_casefold(value: str | None) -> str | None:
+    return value.casefold() if value is not None else None
+
+
 def init_engine(url: str) -> None:
     global engine, SessionLocal
     engine = create_async_engine(url, connect_args={"timeout": 30})
@@ -26,6 +30,7 @@ def init_engine(url: str) -> None:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
+        dbapi_connection.create_function("unicode_casefold", 1, _unicode_casefold, deterministic=True)
 
     SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 

@@ -149,6 +149,19 @@ def test_search_keeps_youtube_ranking_with_matching_local_tracks(client, monkeyp
     assert [track["id"] for track in response["songs"]] == [OTHER, TRACK]
 
 
+def test_local_search_matches_accented_letters_across_case(client, monkeypatch):
+    from app.services import ytmusic
+
+    client.put(f"/api/library/{TRACK}", json={"id": TRACK, "title": "DÉJÀ VU", "artist": "Beyoncé"})
+
+    async def search_all(query, limit):
+        return {"songs": [], "albums": [], "artists": [], "playlists": []}
+
+    monkeypatch.setattr(ytmusic, "search_all", search_all)
+    response = client.get("/api/search", params={"q": "BEYONCÉ déjà vu"}).json()
+    assert [track["id"] for track in response["songs"]] == [TRACK]
+
+
 def test_import_takeout(client):
     import json
 

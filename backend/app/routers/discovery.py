@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -53,13 +53,17 @@ async def search(q: str = Query(min_length=1), limit: int = Query(10, ge=1, le=5
     songs = {track.id: track for track in await upsert_many(session, results["songs"])}
     await session.commit()
     if len(songs) < limit:
+        folded_query = query.casefold()
         local = await session.scalars(
             select(Track)
-            .where(Track.id.not_in(songs), or_(
-                (Track.title + " " + Track.artist).icontains(query, autoescape=True),
-                (Track.artist + " " + Track.title).icontains(query, autoescape=True),
-                Track.album.icontains(query, autoescape=True),
-            ))
+            .where(
+                Track.id.not_in(songs),
+                or_(
+                    func.instr(func.unicode_casefold(Track.title + " " + Track.artist), folded_query) > 0,
+                    func.instr(func.unicode_casefold(Track.artist + " " + Track.title), folded_query) > 0,
+                    func.instr(func.unicode_casefold(Track.album), folded_query) > 0,
+                ),
+            )
             .order_by(Track.updated_at.desc(), Track.id)
             .limit(limit - len(songs))
         )
