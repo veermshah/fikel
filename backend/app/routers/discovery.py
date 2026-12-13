@@ -98,15 +98,19 @@ async def vibe_search(q: str = Query(min_length=1), limit: int = Query(25, ge=1,
         if tracks:
             return {"mode": "clap", "query": q, "tracks": tracks}
 
-    # Keep exact multiword genres and also look for tags within descriptive prompts.
     phrase = query.casefold()
-    words = re.findall(r"[\w-]+", phrase)[-4:]
-    pairs = [f"{left} {right}" for left, right in zip(words, words[1:])]
-    tags = list(dict.fromkeys([phrase, *pairs, *words]))
+    catalog_limit = min(limit, CATALOG_FALLBACK_LIMIT)
     try:
         async with asyncio.timeout(CATALOG_FALLBACK_TIMEOUT):
-            recordings = await listenbrainz.recordings_for_tags(tags, min(limit, CATALOG_FALLBACK_LIMIT))
+            recordings = await listenbrainz.recordings_for_tags([phrase], catalog_limit)
             songs = await resolve_recordings(recordings)
+            if not songs:
+                words = re.findall(r"[\w-]+", phrase)[-4:]
+                pairs = [f"{left} {right}" for left, right in zip(words, words[1:])]
+                tags = [tag for tag in dict.fromkeys([*pairs, *words]) if tag != phrase]
+                if tags:
+                    recordings = await listenbrainz.recordings_for_tags(tags, catalog_limit)
+                    songs = await resolve_recordings(recordings)
     except TimeoutError:
         songs = []
     mode = "tags" if songs else "text"
