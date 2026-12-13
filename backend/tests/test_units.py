@@ -1,11 +1,15 @@
+import asyncio
 import io
 import json
 import zipfile
+from contextlib import AsyncExitStack
 from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
 
+from app import db
+from app.services import cache
 from app.services.clustering import kmeans
 from app.services.feedback import classify_skip
 from app.services.importer import extract_music_plays, load_takeout
@@ -18,6 +22,28 @@ def test_classify_skip():
     assert classify_skip(3, 200) == "skip_early"
     assert classify_skip(60, 200) == "skip_mid"
     assert classify_skip(150, 200) == "skip_late"
+
+
+@pytest.mark.asyncio
+async def test_cache_accepts_concurrent_writes_to_a_new_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "engine", None)
+    monkeypatch.setattr(db, "SessionLocal", None)
+    db.init_engine(f"sqlite+aiosqlite:///{tmp_path / 'cache.sqlite3'}")
+    try:
+        await db.create_all()
+        async with AsyncExitStack() as stack:
+            for _ in range(5):
+                await stack.enter_async_context(db.engine.connect())
+        ttl = timedelta(days=1)
+        results = await asyncio.gather(*(cache.set("shared", None, ttl) for _ in range(5)), return_exceptions=True)
+        for result in results:
+            if isinstance(result, Exception):
+                raise result
+        assert await cache.get("shared") is None
+        await cache.set("shared", ["new result"], ttl)
+        assert await cache.get("shared") == ["new result"]
+    finally:
+        await db.dispose()
 
 
 def entry(video_id, title="Watched Song", artist="Artist - Topic", time="2026-11-01T00:00:00Z", header="YouTube Music"):
