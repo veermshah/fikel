@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(APIClient.self) private var api
     @Environment(PlayerService.self) private var player
     @State private var model = HomeViewModel()
+    @State private var recentPlaylists: [PlaylistSummary] = []
     @State private var showingImport = false
 
     var body: some View {
@@ -22,6 +23,9 @@ struct HomeView: View {
                 if let home = model.home {
                     if home.needsImport {
                         ImportCallout { showingImport = true }
+                    }
+                    if !home.mixes.isEmpty || !recentPlaylists.isEmpty {
+                        quickPicks(mixes: home.mixes)
                     }
                     if let first = home.mixes.first {
                         FeaturedMixCard(mix: first)
@@ -64,7 +68,45 @@ struct HomeView: View {
     }
 
     private func reload(refresh: Bool = false) async {
-        await model.load(api: api, exploration: player.exploration, refresh: refresh)
+        async let loadHome: Void = model.load(api: api, exploration: player.exploration, refresh: refresh)
+        if let playlists = try? await api.playlists(), !Task.isCancelled {
+            recentPlaylists = Array(playlists.prefix(3))
+        }
+        await loadHome
+    }
+
+    private func quickPicks(mixes: [Mix]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Quick picks").font(.title3.bold())
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(recentPlaylists) { playlist in
+                    NavigationLink {
+                        PlaylistDetailView(id: playlist.id)
+                    } label: {
+                        quickPick(playlist.name, artwork: playlist.artworkUrl.flatMap(URL.init(string:)))
+                    }
+                }
+                ForEach(mixes.prefix(3)) { mix in
+                    NavigationLink {
+                        TrackListView(title: mix.title, subtitle: mix.subtitle, tracks: mix.tracks)
+                    } label: {
+                        quickPick(mix.title, artwork: mix.tracks.first?.artworkURL)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal)
+    }
+
+    private func quickPick(_ title: String, artwork: URL?) -> some View {
+        HStack(spacing: 8) {
+            ArtworkView(url: artwork, size: 44, cornerRadius: 5, placeholderKey: title)
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
