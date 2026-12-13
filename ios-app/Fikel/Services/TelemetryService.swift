@@ -48,20 +48,32 @@ final class TelemetryService {
         flushing = true
         defer { flushing = false }
         while true {
-            let pending = (try? context.fetch(FetchDescriptor<PendingEvent>(sortBy: [SortDescriptor(\.timestamp)]))) ?? []
+            var descriptor = FetchDescriptor<PendingEvent>(sortBy: [SortDescriptor(\.timestamp)])
+            descriptor.fetchLimit = 50
+            let pending = (try? context.fetch(descriptor)) ?? []
             guard !pending.isEmpty else { return }
             do {
                 try await api.sendEvents(pending.map(\.payload))
                 pending.forEach(context.delete)
                 try? context.save()
             } catch {
-                guard Self.isRetryable(error) else {
-                    // the server will never accept this batch; drop it so newer events can sync
-                    pending.forEach(context.delete)
+                guard !Self.isRetryable(error) else { return }
+                if pending.count == 1 {
+                    context.delete(pending[0])
                     try? context.save()
                     continue
                 }
-                return // still offline; keep them for next time
+
+                // A rejected batch commits nothing. Retry in order to isolate invalid events.
+                for event in pending {
+                    do {
+                        try await api.sendEvents([event.payload])
+                    } catch {
+                        if Self.isRetryable(error) { return }
+                    }
+                    context.delete(event)
+                    try? context.save()
+                }
             }
         }
     }

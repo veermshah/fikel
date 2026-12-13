@@ -39,6 +39,32 @@ def test_invalid_event(client):
     assert client.post("/api/events", json={"track_id": "bad", "type": "like"}).status_code == 400
 
 
+def test_rejected_offline_batch_can_be_replayed_one_event_at_a_time(client, monkeypatch):
+    from app.services import ytmusic
+
+    missing = "missing0001"
+    original_song = ytmusic.song
+
+    async def song(video_id, pace=False):
+        if video_id != missing:
+            return await original_song(video_id, pace=pace)
+        return None
+
+    monkeypatch.setattr(ytmusic, "song", song)
+    events = [
+        {"track_id": TRACK, "type": "like"},
+        {"track_id": missing, "type": "like"},
+        {"track_id": TRACK, "type": "unlike"},
+        {"track_id": OTHER, "type": "like"},
+    ]
+    assert client.post("/api/events", json={"events": events}).status_code == 404
+    assert client.get("/api/library").json()["tracks"] == []
+
+    statuses = [client.post("/api/events", json={"events": [event]}).status_code for event in events]
+    assert statuses == [200, 404, 200, 200]
+    assert [track["id"] for track in client.get("/api/library").json()["tracks"]] == [OTHER]
+
+
 def test_library_like_unlike(client):
     client.put(f"/api/library/{TRACK}", json={"id": TRACK, "title": "Given Title", "artist": "Someone"})
     tracks = client.get("/api/library").json()["tracks"]
