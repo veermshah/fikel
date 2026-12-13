@@ -31,9 +31,13 @@ def client(tmp_path, monkeypatch):
     async def find_artist_mbid(name):
         return None
 
+    async def search_recordings(query, limit=10):
+        return []
+
     monkeypatch.setattr(ytmusic, "song", song)
     monkeypatch.setattr(ytmusic, "watch_playlist", watch_playlist)
     monkeypatch.setattr(musicbrainz, "find_artist_mbid", find_artist_mbid)
+    monkeypatch.setattr(musicbrainz, "search_recordings", search_recordings)
     monkeypatch.setattr(AnalysisWorker, "enqueue", lambda self, *args, **kwargs: None)
 
     from app.main import app

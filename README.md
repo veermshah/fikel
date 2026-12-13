@@ -4,10 +4,10 @@ Self-hosted music streaming and recommendation app: a Dockerized FastAPI backend
 
 - **Discovery:** Discover Weekly, Daily Mixes 1–3, On Repeat, and an infinite song radio.
 - **Hybrid recommender:** `0.45·graph + 0.35·CLAP cosine + 0.20·artist affinity − recent-play penalty`, with three exploration levels (comfort, discover, deep cuts).
-- **Vibe Search:** natural-language search over LAION CLAP audio embeddings stored in FAISS.
+- **Search:** YouTube Music and local tracks, with a MusicBrainz fallback for recordings. Vibe Search uses LAION CLAP embeddings in FAISS, or ListenBrainz genre tags and text search before tracks are indexed.
 - **Implicit feedback:** skips, completions, repeats and likes are weighted with a 30-day half-life.
 - **Import:** YouTube Music history from Google Takeout (ZIP or `watch-history.json`), or any public/unlisted playlist URL.
-- **iOS app:** AVQueuePlayer with preloading, offline downloads, synced lyrics (LRCLIB), background audio, Lock Screen and Control Center controls, and optional CarPlay.
+- **iOS app:** AVQueuePlayer with preloading, offline downloads with embedded tags and available cover art, synced lyrics (LRCLIB), background audio, Lock Screen and Control Center controls, and optional CarPlay.
 
 See [docs/SPEC.md](docs/SPEC.md) for the full specification and [website/](website/index.html) for the project page.
 
@@ -40,7 +40,7 @@ cd backend
 python3.12 -m venv ../.venv && source ../.venv/bin/activate
 pip install -r requirements.txt -r requirements-ml.txt -r requirements-dev.txt
 uvicorn app.main:app --reload
-pytest
+python -m pytest
 ```
 
 Needs `ffmpeg` and `deno` (used by yt-dlp) on `PATH`.

@@ -162,6 +162,52 @@ def test_local_search_matches_accented_letters_across_case(client, monkeypatch):
     assert [track["id"] for track in response["songs"]] == [TRACK]
 
 
+def test_search_resolves_musicbrainz_recordings_to_playable_tracks(client, monkeypatch):
+    from app.services import musicbrainz, ytmusic
+
+    async def search_all(query, limit):
+        return {"songs": [], "albums": [], "artists": [], "playlists": []}
+
+    async def search_recordings(query, limit):
+        return [{"title": "First Song", "artist": "Example Artist", "album": "First Album", "cover_url": "https://example.com/cover.jpg"}]
+
+    async def resolve(title, artist):
+        return {"id": TRACK, "title": title, "artist": artist}
+
+    monkeypatch.setattr(ytmusic, "search_all", search_all)
+    monkeypatch.setattr(musicbrainz, "search_recordings", search_recordings)
+    monkeypatch.setattr(ytmusic, "resolve", resolve)
+    response = client.get("/api/search", params={"q": "First Song"}).json()
+    assert len(response["songs"]) == 1
+    song = response["songs"][0]
+    assert song["stream_url"] == f"/api/stream/{TRACK}"
+    assert song["album"] == "First Album"
+    assert song["cover_url"] == "https://example.com/cover.jpg"
+
+
+def test_vibe_search_falls_back_to_listenbrainz_tags_then_text(client, monkeypatch):
+    from app.services import listenbrainz, ytmusic
+
+    async def recordings_for_tags(tags, count):
+        return [{"title": "Night Drive", "artist": "Example Artist"}] if tags == ["synthwave"] else []
+
+    async def resolve(title, artist):
+        return {"id": TRACK, "title": title, "artist": artist}
+
+    async def search_songs(query, limit):
+        return [{"id": OTHER, "title": "Text Result"}]
+
+    monkeypatch.setattr(listenbrainz, "recordings_for_tags", recordings_for_tags)
+    monkeypatch.setattr(ytmusic, "resolve", resolve)
+    monkeypatch.setattr(ytmusic, "search_songs", search_songs)
+    tagged = client.get("/api/search/vibe", params={"q": "Synthwave"}).json()
+    assert tagged["mode"] == "tags"
+    assert [track["id"] for track in tagged["tracks"]] == [TRACK]
+    text = client.get("/api/search/vibe", params={"q": "unmatched tag"}).json()
+    assert text["mode"] == "text"
+    assert [track["id"] for track in text["tracks"]] == [OTHER]
+
+
 def test_import_takeout(client):
     import json
 

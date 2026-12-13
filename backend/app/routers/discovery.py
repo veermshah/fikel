@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -5,13 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.models import Track
 from app.routers.common import check_video_id, require_track
-from app.services import cache, recommender, ytmusic
-from app.services.tracks import serialize_track, serialize_tracks, upsert_many
+from app.services import cache, listenbrainz, musicbrainz, recommender, ytmusic
+from app.services.tracks import resolve_recordings, serialize_track, serialize_tracks, upsert_many
 from app.state import state
+from app.utils import lucene_escape
 
 router = APIRouter(tags=["discovery"])
 
 Exploration = Query(0.35, ge=0.0, le=1.0, description="0 = comfort zone, 0.35 = discovery, 0.7 = deep cuts")
+CATALOG_FALLBACK_TIMEOUT = 6
+CATALOG_FALLBACK_LIMIT = 8
 
 
 @router.get("/home")
@@ -68,18 +73,42 @@ async def search(q: str = Query(min_length=1), limit: int = Query(10, ge=1, le=5
             .limit(limit - len(songs))
         )
         songs.update((track.id, track) for track in local)
+    if not songs:
+        await session.commit()
+        try:
+            async with asyncio.timeout(CATALOG_FALLBACK_TIMEOUT):
+                recordings = await musicbrainz.search_recordings(lucene_escape(query), min(limit, CATALOG_FALLBACK_LIMIT))
+                matches = await resolve_recordings(recordings)
+        except TimeoutError:
+            matches = []
+        songs = {track.id: track for track in await upsert_many(session, matches)}
+        await session.commit()
     return {**results, "songs": await serialize_tracks(session, list(songs.values())[:limit])}
 
 
 @router.get("/search/vibe")
 async def vibe_search(q: str = Query(min_length=1), limit: int = Query(25, ge=1, le=100), session: AsyncSession = Depends(get_session)):
-    """Natural-language search over the audio of analyzed tracks (CLAP). Falls back to text search."""
+    """Natural-language search over analyzed audio, with genre-tag and text fallbacks."""
+    query = q.strip()
+    if not query:
+        return {"mode": "text", "query": q, "tracks": []}
     if state.clap_ready and state.index is not None and state.index.ntotal > 0:
-        return {"mode": "clap", "query": q, "tracks": await recommender.vibe_search(session, q, limit)}
-    songs = await ytmusic.search_songs(q, limit=limit)
-    await upsert_many(session, songs)
+        tracks = await recommender.vibe_search(session, query, limit)
+        if tracks:
+            return {"mode": "clap", "query": q, "tracks": tracks}
+
+    try:
+        async with asyncio.timeout(CATALOG_FALLBACK_TIMEOUT):
+            recordings = await listenbrainz.recordings_for_tags([query.casefold()], min(limit, CATALOG_FALLBACK_LIMIT))
+            songs = await resolve_recordings(recordings)
+    except TimeoutError:
+        songs = []
+    mode = "tags" if songs else "text"
+    if not songs:
+        songs = await ytmusic.search_songs(query, limit=limit)
+    tracks = await upsert_many(session, songs)
     await session.commit()
-    return {"mode": "text", "query": q, "tracks": await serialize_tracks(session, songs)}
+    return {"mode": mode, "query": q, "tracks": await serialize_tracks(session, tracks)}
 
 
 @router.get("/tracks/{track_id}")

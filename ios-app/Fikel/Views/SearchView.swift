@@ -96,7 +96,10 @@ struct SearchView: View {
 
     @ViewBuilder private var vibeResults: some View {
         if let vibe = model.vibe {
-            if vibe.mode == "text" {
+            if vibe.mode == "tags" {
+                Text("Genre matches from ListenBrainz.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if vibe.mode == "text" {
                 Text("No analyzed tracks yet, so these are text matches. Play or download music and Fikel will analyze it in the background.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

@@ -1,10 +1,12 @@
+import asyncio
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import LibraryItem, Track
 from app.services import ytmusic
 from app.services.ytdlp import cached_audio_path
-from app.utils import artist_key, upscale_thumbnail
+from app.utils import artist_key, clean_title, upscale_thumbnail
 
 FIELDS = ("title", "artist", "album", "duration", "thumbnail", "cover_url", "artist_mbid", "recording_mbid", "audio_path")
 PLACEHOLDERS = (None, "", "Unknown")
@@ -30,6 +32,27 @@ async def upsert_track(session: AsyncSession, data: dict, overwrite: bool = Fals
 
 async def upsert_many(session: AsyncSession, items: list[dict]) -> list[Track]:
     return [await upsert_track(session, item) for item in items if item and item.get("id")]
+
+
+async def resolve_recordings(recordings: list[dict]) -> list[dict]:
+    """Resolve catalog recordings to playable YouTube Music tracks in catalog order."""
+    async def resolve(recording: dict) -> dict | None:
+        title, artist = recording.get("title"), recording.get("artist")
+        if not title or not artist:
+            return None
+        track = await ytmusic.resolve(title, artist)
+        if track is None or clean_title(track.get("title")).casefold() != clean_title(title).casefold():
+            return None
+        return {
+            **track,
+            "album": recording.get("album") or track.get("album"),
+            "artist_mbid": recording.get("artist_mbid"),
+            "recording_mbid": recording.get("recording_mbid") or recording.get("mbid"),
+            "cover_url": recording.get("cover_url"),
+        }
+
+    tracks = await asyncio.gather(*(resolve(recording) for recording in recordings))
+    return list({track["id"]: track for track in tracks if track is not None}.values())
 
 
 async def ensure_track(session: AsyncSession, track_id: str) -> Track | None:
