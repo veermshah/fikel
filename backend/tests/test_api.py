@@ -169,14 +169,24 @@ def test_search_resolves_musicbrainz_recordings_to_playable_tracks(client, monke
         return {"songs": [], "albums": [], "artists": [], "playlists": []}
 
     async def search_recordings(query, limit):
-        return [{"title": "First Song", "artist": "Example Artist", "album": "First Album", "cover_url": "https://example.com/cover.jpg"}]
+        return [{
+            "title": "First Song",
+            "artist": "Example Artist",
+            "album": "First Album",
+            "duration": 180,
+            "cover_url": "https://example.com/cover.jpg",
+        }]
 
-    async def resolve(title, artist):
-        return {"id": TRACK, "title": title, "artist": artist}
+    async def search_songs(query, limit, pace=False):
+        return [
+            {"id": OTHER, "title": "Different Song", "artist": "Example Artist", "duration": 180},
+            {"id": "liveVersion", "title": "First Song", "artist": "Example Artist", "duration": 270},
+            {"id": TRACK, "title": "First Song", "artist": "Example Artist", "duration": 182},
+        ]
 
     monkeypatch.setattr(ytmusic, "search_all", search_all)
     monkeypatch.setattr(musicbrainz, "search_recordings", search_recordings)
-    monkeypatch.setattr(ytmusic, "resolve", resolve)
+    monkeypatch.setattr(ytmusic, "search_songs", search_songs)
     response = client.get("/api/search", params={"q": "First Song"}).json()
     assert len(response["songs"]) == 1
     song = response["songs"][0]
@@ -191,14 +201,12 @@ def test_vibe_search_falls_back_to_listenbrainz_tags_then_text(client, monkeypat
     async def recordings_for_tags(tags, count):
         return [{"title": "Night Drive", "artist": "Example Artist"}] if tags == ["synthwave"] else []
 
-    async def resolve(title, artist):
-        return {"id": TRACK, "title": title, "artist": artist}
-
     async def search_songs(query, limit):
+        if query == "Night Drive Example Artist":
+            return [{"id": TRACK, "title": "Night Drive", "artist": "Example Artist"}]
         return [{"id": OTHER, "title": "Text Result"}]
 
     monkeypatch.setattr(listenbrainz, "recordings_for_tags", recordings_for_tags)
-    monkeypatch.setattr(ytmusic, "resolve", resolve)
     monkeypatch.setattr(ytmusic, "search_songs", search_songs)
     tagged = client.get("/api/search/vibe", params={"q": "Synthwave"}).json()
     assert tagged["mode"] == "tags"

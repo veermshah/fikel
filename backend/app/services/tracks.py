@@ -40,8 +40,21 @@ async def resolve_recordings(recordings: list[dict]) -> list[dict]:
         title, artist = recording.get("title"), recording.get("artist")
         if not title or not artist:
             return None
-        track = await ytmusic.resolve(title, artist)
-        if track is None or clean_title(track.get("title")).casefold() != clean_title(title).casefold():
+        wanted_title = clean_title(title).casefold()
+        wanted_artist = artist_key(artist)
+        wanted_duration = recording.get("duration")
+
+        def matches(candidate: dict) -> bool:
+            duration = candidate.get("duration")
+            return (
+                clean_title(candidate.get("title")).casefold() == wanted_title
+                and wanted_artist in (artist_key(candidate.get("artist")), artist_key(candidate.get("primary_artist")))
+                and (not wanted_duration or not duration or abs(wanted_duration - duration) <= 10)
+            )
+
+        candidates = await ytmusic.search_songs(f"{title} {artist}", limit=5)
+        track = next((candidate for candidate in candidates if matches(candidate)), None)
+        if track is None:
             return None
         return {
             **track,
