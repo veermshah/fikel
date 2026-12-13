@@ -1,0 +1,20 @@
+# CPU / default (Apple Silicon, Intel, AMD). For NVIDIA GPUs:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  fikel:
+    build:
+      context: ./backend
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cpu
+        INSTALL_ML: ${FIKEL_INSTALL_ML:-true}
+    image: fikel-backend:cpu
+    container_name: fikel
+    ports:
+      - "${FIKEL_PORT:-8000}:8000"
+    volumes:
+      - ./data:/data
+    environment:
+      FIKEL_API_TOKEN: ${FIKEL_API_TOKEN:-}
+      FIKEL_ENABLE_CLAP: ${FIKEL_ENABLE_CLAP:-true}
+      FIKEL_DEVICE: ${FIKEL_DEVICE:-}
+    restart: unless-stopped

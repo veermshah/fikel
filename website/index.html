@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fikel: your own music streaming service</title>
+<meta name="description" content="Fikel is an open-source, self-hosted music streaming and recommendation app: a Dockerized FastAPI backend with CLAP audio AI and a native SwiftUI iPhone client.">
+<meta property="og:title" content="Fikel: self-hosted music streaming with audio AI">
+<meta property="og:description" content="Discover Weekly, Daily Mixes, infinite radio, synced lyrics and offline downloads, running on your own hardware for $0.">
+<meta property="og:image" content="assets/app-home.png">
+<link rel="icon" href="assets/icon.png">
+<style>
+  :root { --bg:#0b0b12; --fg:#f4f3f8; --muted:#a3a1b5; --card:rgba(255,255,255,.05); --line:rgba(255,255,255,.09); --a:#ff5c7a; --b:#8c5cff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html { scroll-behavior:smooth; }
+  body { background:var(--bg); color:var(--fg); font:16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
+  a { color:inherit; text-decoration:none; }
+  .wrap { max-width:1120px; margin:0 auto; padding:0 24px; }
+  .grad { background:linear-gradient(120deg,var(--a),var(--b)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  nav { position:sticky; top:0; z-index:10; backdrop-filter:blur(16px); background:rgba(11,11,18,.7); border-bottom:1px solid var(--line); }
+  nav .wrap { display:flex; align-items:center; justify-content:space-between; height:64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:20px; }
+  .brand img { width:32px; height:32px; border-radius:8px; }
+  nav .links { display:flex; gap:28px; color:var(--muted); font-size:15px; }
+  nav .links a:hover { color:var(--fg); }
+  .btn { display:inline-flex; align-items:center; gap:8px; padding:12px 22px; border-radius:999px; font-weight:600; transition:transform .15s, box-shadow .15s; }
+  .btn:hover { transform:translateY(-1px); }
+  .btn.primary { background:linear-gradient(120deg,var(--a),var(--b)); box-shadow:0 10px 30px -10px var(--a); }
+  .btn.ghost { border:1px solid var(--line); background:var(--card); }
+  header.hero { position:relative; padding:96px 0 80px; }
+  .glow { position:absolute; inset:-200px 0 auto; height:700px; background:radial-gradient(600px 300px at 25% 40%, rgba(255,92,122,.25), transparent 70%), radial-gradient(600px 320px at 75% 30%, rgba(140,92,255,.28), transparent 70%); pointer-events:none; }
+  .hero .wrap { position:relative; display:grid; grid-template-columns:1.1fr .9fr; gap:56px; align-items:center; }
+  .eyebrow { display:inline-block; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:6px 14px; margin-bottom:22px; }
+  h1 { font-size:clamp(40px,6vw,68px); line-height:1.04; letter-spacing:-.03em; font-weight:800; }
+  .lede { margin:22px 0 32px; font-size:19px; color:var(--muted); max-width:560px; }
+  .cta { display:flex; gap:14px; flex-wrap:wrap; }
+  .phone { justify-self:center; width:300px; border-radius:48px; padding:12px; background:linear-gradient(160deg,#2a2a38,#121219); box-shadow:0 40px 120px -30px rgba(140,92,255,.55), inset 0 0 0 1px rgba(255,255,255,.08); transform:rotate(3deg); }
+  .phone img { width:100%; display:block; border-radius:38px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:72px; }
+  .stat { border:1px solid var(--line); background:var(--card); border-radius:18px; padding:20px; }
+  .stat b { display:block; font-size:28px; letter-spacing:-.02em; }
+  .stat span { color:var(--muted); font-size:14px; }
+  section { padding:88px 0; }
+  h2 { font-size:clamp(30px,4vw,44px); letter-spacing:-.025em; line-height:1.1; margin-bottom:14px; }
+  .sub { color:var(--muted); font-size:18px; max-width:640px; margin-bottom:48px; }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
+  .card { border:1px solid var(--line); background:var(--card); border-radius:22px; padding:26px; transition:border-color .2s, transform .2s; }
+  .card:hover { border-color:rgba(255,92,122,.4); transform:translateY(-2px); }
+  .card .ic { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; font-size:22px; background:linear-gradient(135deg,rgba(255,92,122,.25),rgba(140,92,255,.25)); margin-bottom:16px; }
+  .card h3 { font-size:19px; margin-bottom:8px; }
+  .card p { color:var(--muted); font-size:15px; }
+  .formula { margin:0 auto 40px; max-width:820px; text-align:center; font:600 clamp(15px,2.2vw,21px)/1.6 ui-monospace, "SF Mono", Menlo, monospace; padding:26px; border-radius:20px; border:1px solid var(--line); background:linear-gradient(135deg,rgba(255,92,122,.08),rgba(140,92,255,.08)); }
+  .formula em { font-style:normal; color:var(--a); }
+  .flow { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; counter-reset:step; }
+  .step { position:relative; padding:24px; border-radius:20px; border:1px solid var(--line); background:var(--card); }
+  .step::before { counter-increment:step; content:counter(step); position:absolute; top:-14px; left:22px; width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:700; background:linear-gradient(120deg,var(--a),var(--b)); }
+  .step h4 { margin:8px 0 6px; font-size:17px; }
+  .step p { color:var(--muted); font-size:14px; }
+  .levels { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:22px; }
+  .level { padding:18px 20px; border-radius:16px; border:1px solid var(--line); background:var(--card); }
+  .level b { display:block; font-size:22px; }
+  .level span { color:var(--muted); font-size:14px; }
+  .stack { display:flex; flex-wrap:wrap; gap:10px; }
+  .chip { padding:8px 16px; border-radius:999px; border:1px solid var(--line); background:var(--card); font-size:14px; color:#d9d7e6; }
+  pre { background:#08080d; border:1px solid var(--line); border-radius:18px; padding:24px; overflow-x:auto; font:14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; color:#d9d7e6; }
+  pre .c { color:#6f6c85; }
+  pre .p { color:var(--a); }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:start; }
+  footer { border-top:1px solid var(--line); padding:40px 0; color:var(--muted); font-size:14px; }
+  footer .wrap { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+  html.js .reveal { opacity:0; transform:translateY(18px); transition:opacity .7s ease, transform .7s ease; }
+  html.js .reveal.in { opacity:1; transform:none; }
+  @media (max-width:900px) {
+    .hero .wrap, .two { grid-template-columns:1fr; }
+    .grid, .levels { grid-template-columns:1fr 1fr; }
+    .flow, .stats { grid-template-columns:1fr 1fr; }
+    nav .links { display:none; }
+    .phone { transform:none; }
+  }
+  @media (max-width:560px) { .grid, .levels, .flow, .stats { grid-template-columns:1fr; } }
+  @media (prefers-reduced-motion:reduce) { html.js .reveal { opacity:1; transform:none; transition:none; } }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">Fikel</a>
+    <div class="links"><a href="#features">Features</a><a href="#engine">Recommendations</a><a href="#architecture">Architecture</a><a href="#install">Install</a></div>
+    <a class="btn ghost" href="https://github.com/veermshah/fikel">GitHub ↗</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="glow"></div>
+  <div class="wrap">
+    <div>
+      <span class="eyebrow">Open source · Self-hosted · $0/month</span>
+      <h1>Your own music streaming service, with <span class="grad">recommendations that actually listen.</span></h1>
+      <p class="lede">Fikel is a self-hosted alternative to Spotify and YouTube Music. A Dockerized FastAPI backend combines listening-graph data with CLAP audio AI, and a native SwiftUI iPhone app plays it all with offline downloads, synced lyrics and Lock Screen controls.</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Run it yourself</a>
+        <a class="btn ghost" href="https://github.com/veermshah/fikel">View source</a>
+      </div>
+    </div>
+    <div class="phone"><img src="assets/app-home.png" alt="Fikel home screen showing Discover Weekly, On Repeat and Daily Mix"></div>
+  </div>
+  <div class="wrap stats">
+    <div class="stat reveal"><b>512-d</b><span>CLAP audio embeddings per track</span></div>
+    <div class="stat reveal"><b>6</b><span>dynamic mixes, refreshed automatically</span></div>
+    <div class="stat reveal"><b>∞</b><span>radio queue that never runs dry</span></div>
+    <div class="stat reveal"><b>$0</b><span>free APIs, no accounts, no ads</span></div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2 class="reveal">Everything you expect from a streaming app</h2>
+    <p class="sub reveal">Running on hardware you own, with your listening data staying on that hardware.</p>
+    <div class="grid">
+      <div class="card reveal"><div class="ic">✦</div><h3>Discover Weekly and Daily Mixes</h3><p>New music every week, plus three daily mixes built by clustering your favourites in audio space, and an On Repeat playlist.</p></div>
+      <div class="card reveal"><div class="ic">∞</div><h3>Infinite song radio</h3><p>Start a radio from any song. The queue keeps refilling with fresh picks and never repeats what you just heard.</p></div>
+      <div class="card reveal"><div class="ic">≈</div><h3>Vibe Search</h3><p>Type “rainy day lo-fi piano” and get matches based on how the songs sound, using CLAP's shared text and audio embeddings.</p></div>
+      <div class="card reveal"><div class="ic">♪</div><h3>Synced lyrics</h3><p>Time-synced lyrics from LRCLIB scroll with the song. Tap any line to jump to it.</p></div>
+      <div class="card reveal"><div class="ic">↓</div><h3>Offline downloads</h3><p>Save songs, mixes or whole playlists to your phone for flights and subways. The queue switches to local files automatically.</p></div>
+      <div class="card reveal"><div class="ic">⌁</div><h3>Lock Screen, Control Center and CarPlay</h3><p>Background playback, artwork, scrubbing and like buttons through MediaPlayer. CarPlay templates can be turned on with a build flag.</p></div>
+      <div class="card reveal"><div class="ic">⇪</div><h3>Bring your taste</h3><p>Import your YouTube Music history from Google Takeout, or any public playlist, so your mixes are personal on the first day.</p></div>
+      <div class="card reveal"><div class="ic">◐</div><h3>Learns from how you listen</h3><p>Skips, completions, repeats and likes are weighted and decay over time. The app needs no ratings from you.</p></div>
+      <div class="card reveal"><div class="ic">▣</div><h3>One-command deploy</h3><p>Docker Compose for CPU and Apple Silicon, plus a CUDA override for NVIDIA GPUs. All data lives in one folder.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="engine">
+  <div class="wrap">
+    <h2 class="reveal">A hybrid recommendation engine</h2>
+    <p class="sub reveal">Each candidate gets three scores: who else listens to it, how it sounds, and how much you like the artist. Songs you played recently are pushed down.</p>
+    <div class="formula reveal">score = <em>0.45</em>·graph + <em>0.35</em>·CLAP cosine + <em>0.20</em>·artist affinity − recent-play penalty</div>
+    <div class="flow">
+      <div class="step reveal"><h4>Gather candidates</h4><p>YouTube Music related tracks and ListenBrainz collaborative-filtering artists are merged with a noisy-OR across seeds.</p></div>
+      <div class="step reveal"><h4>Listen to the audio</h4><p>A background worker caches 30-second center crops and embeds them with LAION CLAP into a FAISS index.</p></div>
+      <div class="step reveal"><h4>Weigh your taste</h4><p>Feedback events decay with a 30-day half-life: skip early −0.5, finish +1.0, repeat +1.5, like +2.0.</p></div>
+      <div class="step reveal"><h4>Diversify</h4><p>Results are capped per artist and deduplicated against your queue before they reach your phone.</p></div>
+    </div>
+    <div class="levels">
+      <div class="level reveal"><b>0.0 · Comfort</b><span>Favourite artists and songs you know.</span></div>
+      <div class="level reveal"><b>0.35 · Discover</b><span>A balance of familiar and new artists.</span></div>
+      <div class="level reveal"><b>0.7 · Deep cuts</b><span>Mostly artists you've never played.</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap two">
+    <div>
+      <h2 class="reveal">Built on proven open-source tools</h2>
+      <p class="sub reveal">Each layer is a maintained library chosen for one job, with nothing reinvented. The backend runs entirely on free public APIs, with rate limits respected and responses cached in SQLite.</p>
+      <div class="stack reveal">
+        <span class="chip">FastAPI</span><span class="chip">SQLAlchemy + SQLite WAL</span><span class="chip">yt-dlp</span><span class="chip">ytmusicapi</span><span class="chip">MusicBrainz</span><span class="chip">Cover Art Archive</span><span class="chip">ListenBrainz</span><span class="chip">LRCLIB</span><span class="chip">LAION CLAP</span><span class="chip">PyTorch (CUDA / MPS / CPU)</span><span class="chip">FAISS</span><span class="chip">librosa</span><span class="chip">Docker</span><span class="chip">SwiftUI</span><span class="chip">SwiftData</span><span class="chip">AVQueuePlayer</span><span class="chip">MediaPlayer</span><span class="chip">CarPlay</span>
+      </div>
+    </div>
+    <pre class="reveal"><span class="c"># iPhone (SwiftUI)</span>
+  Home · Search · Library · Now Playing
+      │  REST + range-request audio
+      ▼
+<span class="c"># Fikel server (FastAPI, Docker)</span>
+  /api/home     mixes + exploration
+  /api/radio    infinite queue
+  /api/search   text + vibe (CLAP)
+  /api/stream   proxy / local cache
+  /api/events   implicit feedback
+      │
+      ├─ <span class="p">ytmusicapi · yt-dlp</span>     catalog + audio
+      ├─ <span class="p">ListenBrainz</span>           similar artists
+      ├─ <span class="p">MusicBrainz · CAA</span>      metadata + art
+      ├─ <span class="p">LRCLIB</span>                 synced lyrics
+      └─ <span class="p">CLAP → FAISS</span>           audio vectors</pre>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap two">
+    <div>
+      <h2 class="reveal">Running in about five minutes</h2>
+      <p class="sub reveal">Start the server with Docker, open the iOS project in Xcode, and enter your server's address in Settings. You can sideload it with a free Apple ID using the bundled IPA script.</p>
+      <div class="cta reveal"><a class="btn primary" href="https://github.com/veermshah/fikel#readme">Read the setup guide</a></div>
+    </div>
+    <pre class="reveal"><span class="c"># 1. Server (CPU / Apple Silicon)</span>
+git clone https://github.com/veermshah/fikel
+cd fikel && docker compose up -d --build
+
+<span class="c"># NVIDIA GPU</span>
+docker compose -f docker-compose.yml \
+  -f docker-compose.gpu.yml up -d --build
+
+<span class="c"># 2. iPhone app</span>
+cd ios-app && xcodegen generate
+open Fikel.xcodeproj
+
+<span class="c"># or build a sideloadable IPA</span>
+./scripts/build-ipa.sh</pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Fikel · open source, self-hosted music · built by <a href="https://github.com/veermshah">Veer Shah</a></span>
+    <span>For personal use. Respect the terms of the services you connect.</span>
+  </div>
+</footer>
+
+<script>
+  document.documentElement.classList.add("js");
+  const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach((el, i) => { el.style.transitionDelay = `${(i % 4) * 60}ms`; io.observe(el); });
+</script>
+</body>
+</html>
