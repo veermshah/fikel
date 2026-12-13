@@ -166,4 +166,3 @@ async def run_import(job_id: str, items: list[dict], source: str) -> None:
 async def playlist_items(url: str) -> tuple[str | None, list[dict]]:
     title, entries = await ytdlp.flat_playlist(url)
     return title, [{**e, "plays": 1} for e in entries]
-
