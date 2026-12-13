@@ -41,14 +41,18 @@ async def resolve_recordings(recordings: list[dict]) -> list[dict]:
         if not title or not artist:
             return None
         wanted_title = clean_title(title).casefold()
-        wanted_artist = artist_key(artist)
+        wanted_artists = {artist_key(artist)}
+        if recording.get("artist_credit"):
+            wanted_artists.add(artist_key(recording["artist_credit"]))
         wanted_duration = recording.get("duration")
 
         def matches(candidate: dict) -> bool:
             duration = candidate.get("duration")
             return (
                 clean_title(candidate.get("title")).casefold() == wanted_title
-                and wanted_artist in (artist_key(candidate.get("artist")), artist_key(candidate.get("primary_artist")))
+                and not wanted_artists.isdisjoint(
+                    (artist_key(candidate.get("artist")), artist_key(candidate.get("primary_artist")))
+                )
                 and (not wanted_duration or not duration or abs(wanted_duration - duration) <= 10)
             )
 

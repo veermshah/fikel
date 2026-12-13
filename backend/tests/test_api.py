@@ -169,20 +169,22 @@ def test_search_resolves_musicbrainz_recordings_to_playable_tracks(client, monke
         return {"songs": [], "albums": [], "artists": [], "playlists": []}
 
     async def search_recordings(query, limit):
-        return [{
+        return [musicbrainz._normalize_recording({
+            "id": "recording",
             "title": "First Song",
-            "artist": "Example Artist",
-            "album": "First Album",
-            "duration": 180,
-            "cover_url": "https://example.com/cover.jpg",
-        }]
+            "artist-credit": [{"name": "Example Artist", "joinphrase": " feat. "}, {"name": "Guest Artist"}],
+            "length": 180_000,
+            "releases": [{"id": "release", "title": "First Album"}],
+        })]
 
     async def search_songs(query, limit, pace=False):
-        return [
-            {"id": OTHER, "title": "Different Song", "artist": "Example Artist", "duration": 180},
-            {"id": "liveVersion", "title": "First Song", "artist": "Example Artist", "duration": 270},
-            {"id": TRACK, "title": "First Song", "artist": "Example Artist", "duration": 182},
-        ]
+        artists = [{"name": "Example Artist"}, {"name": "Guest Artist"}]
+        return [ytmusic.normalize_track(track) for track in [
+            {"videoId": OTHER, "title": "Different Song", "artists": artists, "duration_seconds": 180},
+            {"videoId": "liveVersion", "title": "First Song", "artists": artists, "duration_seconds": 270},
+            {"videoId": "soloVersion", "title": "First Song", "artists": artists[:1], "duration_seconds": 180},
+            {"videoId": TRACK, "title": "First Song", "artists": artists, "duration_seconds": 182},
+        ]]
 
     monkeypatch.setattr(ytmusic, "search_all", search_all)
     monkeypatch.setattr(musicbrainz, "search_recordings", search_recordings)
@@ -192,7 +194,7 @@ def test_search_resolves_musicbrainz_recordings_to_playable_tracks(client, monke
     song = response["songs"][0]
     assert song["stream_url"] == f"/api/stream/{TRACK}"
     assert song["album"] == "First Album"
-    assert song["cover_url"] == "https://example.com/cover.jpg"
+    assert song["cover_url"] == musicbrainz.cover_art_url("release")
 
 
 def test_vibe_search_falls_back_to_listenbrainz_tags_then_text(client, monkeypatch):

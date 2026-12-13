@@ -71,6 +71,7 @@ def _normalize_recording(recording: dict) -> dict:
         "mbid": recording.get("id"),
         "title": recording.get("title"),
         "artist": artist,
+        "artist_credit": ", ".join(c["name"] for c in credits if c.get("name")),
         "artist_mbid": artist_mbid,
         "album": release.get("title"),
         "release_mbid": release.get("id"),
