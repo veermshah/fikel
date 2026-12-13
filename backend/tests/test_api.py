@@ -113,6 +113,26 @@ def test_radio_excludes_seed_and_queue(client):
     assert all(t["stream_url"] == f"/api/stream/{t['id']}" for t in tracks)
 
 
+def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkeypatch):
+    from app.services import ytmusic
+
+    client.put(f"/api/library/{TRACK}", json={"id": TRACK, "title": "100% Fikel", "artist": "Local Artist"})
+
+    async def search_all(query, limit):
+        songs = [{"id": TRACK, "title": "Remote Title"}, {"id": OTHER, "title": "Another song"}]
+        return {"songs": songs if query == "100%" else [], "albums": [{"id": "album"}], "artists": [], "playlists": []}
+
+    monkeypatch.setattr(ytmusic, "search_all", search_all)
+    combined = client.get("/api/search", params={"q": "100%"}).json()
+    assert [(track["id"], track["title"], track["liked"]) for track in combined["songs"]] == [
+        (TRACK, "100% Fikel", True), (OTHER, "Another song", False),
+    ]
+    assert combined["albums"] == [{"id": "album"}]
+    local_only = client.get("/api/search", params={"q": "local artist 100%"}).json()
+    assert [track["id"] for track in local_only["songs"]] == [TRACK]
+    assert client.get("/api/search", params={"q": "%fikel"}).json()["songs"] == []
+
+
 def test_import_takeout(client):
     import json
 

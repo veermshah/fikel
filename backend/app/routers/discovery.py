@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.models import Track
 from app.routers.common import check_video_id, require_track
 from app.services import cache, recommender, ytmusic
 from app.services.tracks import serialize_track, serialize_tracks, upsert_many
@@ -43,11 +45,26 @@ async def radio(
 
 @router.get("/search")
 async def search(q: str = Query(min_length=1), limit: int = Query(10, ge=1, le=50), session: AsyncSession = Depends(get_session)):
-    results = await ytmusic.search_all(q, limit=limit)
-    songs = results.get("songs") or []
-    await upsert_many(session, songs)
+    query = q.strip()
+    if not query:
+        return {"songs": [], "albums": [], "artists": [], "playlists": []}
+
+    results = await ytmusic.search_all(query, limit=limit)
+    local = await session.scalars(
+        select(Track)
+        .where(or_(
+            (Track.title + " " + Track.artist).icontains(query, autoescape=True),
+            (Track.artist + " " + Track.title).icontains(query, autoescape=True),
+            Track.album.icontains(query, autoescape=True),
+        ))
+        .order_by(Track.updated_at.desc(), Track.id)
+        .limit(limit)
+    )
+    songs = {track.id: track for track in local}
+    for track in await upsert_many(session, results["songs"]):
+        songs[track.id] = track
     await session.commit()
-    return {**results, "songs": await serialize_tracks(session, songs)}
+    return {**results, "songs": await serialize_tracks(session, list(songs.values())[:limit])}
 
 
 @router.get("/search/vibe")
