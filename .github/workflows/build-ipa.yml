@@ -1,0 +1,25 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build unsigned IPA
+        run: ios-app/scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Fikel-unsigned
+          path: ios-app/build/Fikel.ipa
+          if-no-files-found: error

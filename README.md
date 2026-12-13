@@ -63,7 +63,10 @@ In the app, open **Settings** and enter your server address (for example `http:/
 ios-app/scripts/build-ipa.sh           # writes ios-app/build/Fikel.ipa (unsigned)
 ```
 
-Install the IPA with Sideloadly or AltStore, which re-sign it with your Apple ID.
+You can also run [Build unsigned iOS IPA](https://github.com/veermshah/fikel/actions/workflows/build-ipa.yml)
+from the repository's Actions tab and download the `Fikel-unsigned` artifact from the completed run.
+
+Install the IPA with Sideloadly, AltStore, or SideStore, which re-sign it with your Apple ID.
 
 ### CarPlay
 
@@ -73,7 +76,9 @@ CarPlay is compiled out by default, because the `com.apple.developer.carplay-aud
 ios-app/scripts/build-ipa.sh --carplay
 ```
 
-This sets the `ENABLE_CARPLAY` compilation condition and signs with `Fikel/Resources/CarPlay.entitlements`.
+This compiles the CarPlay scenes and produces an unsigned IPA. To run it on a device,
+sign the app with a provisioning profile that includes the CarPlay audio entitlement
+in `Fikel/Resources/CarPlay.entitlements`.
 
 ## Disclaimer
 
