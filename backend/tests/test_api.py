@@ -133,6 +133,22 @@ def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkey
     assert client.get("/api/search", params={"q": "%fikel"}).json()["songs"] == []
 
 
+def test_search_keeps_youtube_ranking_with_matching_local_tracks(client, monkeypatch):
+    from app.services import ytmusic
+
+    client.put(f"/api/library/{TRACK}", json={"id": TRACK, "title": "Old Song", "artist": "Same Band"})
+
+    async def search_all(query, limit):
+        songs = [{"id": OTHER, "title": "New Song", "artist": "Same Band"}]
+        return {"songs": songs, "albums": [], "artists": [], "playlists": []}
+
+    monkeypatch.setattr(ytmusic, "search_all", search_all)
+    response = client.get("/api/search", params={"q": "same band", "limit": 1}).json()
+    assert [track["id"] for track in response["songs"]] == [OTHER]
+    response = client.get("/api/search", params={"q": "same band", "limit": 2}).json()
+    assert [track["id"] for track in response["songs"]] == [OTHER, TRACK]
+
+
 def test_import_takeout(client):
     import json
 

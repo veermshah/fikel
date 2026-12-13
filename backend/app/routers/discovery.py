@@ -50,20 +50,20 @@ async def search(q: str = Query(min_length=1), limit: int = Query(10, ge=1, le=5
         return {"songs": [], "albums": [], "artists": [], "playlists": []}
 
     results = await ytmusic.search_all(query, limit=limit)
-    local = await session.scalars(
-        select(Track)
-        .where(or_(
-            (Track.title + " " + Track.artist).icontains(query, autoescape=True),
-            (Track.artist + " " + Track.title).icontains(query, autoescape=True),
-            Track.album.icontains(query, autoescape=True),
-        ))
-        .order_by(Track.updated_at.desc(), Track.id)
-        .limit(limit)
-    )
-    songs = {track.id: track for track in local}
-    for track in await upsert_many(session, results["songs"]):
-        songs[track.id] = track
+    songs = {track.id: track for track in await upsert_many(session, results["songs"])}
     await session.commit()
+    if len(songs) < limit:
+        local = await session.scalars(
+            select(Track)
+            .where(Track.id.not_in(songs), or_(
+                (Track.title + " " + Track.artist).icontains(query, autoescape=True),
+                (Track.artist + " " + Track.title).icontains(query, autoescape=True),
+                Track.album.icontains(query, autoescape=True),
+            ))
+            .order_by(Track.updated_at.desc(), Track.id)
+            .limit(limit - len(songs))
+        )
+        songs.update((track.id, track) for track in local)
     return {**results, "songs": await serialize_tracks(session, list(songs.values())[:limit])}
 
 
