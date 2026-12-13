@@ -78,3 +78,6 @@ This sets the `ENABLE_CARPLAY` compilation condition and signs with `Fikel/Resou
 ## Disclaimer
 
 Fikel is for personal use. Respect the terms of the services it connects to.
+
+Fikel's source code is available under the [MIT License](LICENSE). Third-party
+recordings, lyrics, and artwork remain subject to their respective rights.
