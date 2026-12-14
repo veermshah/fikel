@@ -5,7 +5,12 @@ import SwiftData
 @MainActor
 @Observable
 final class DownloadManager {
-    struct Failure: Identifiable {
+    private struct Snapshot: Codable {
+        let pending: [Track]
+        let failures: [Failure]
+    }
+
+    struct Failure: Identifiable, Codable {
         let track: Track
         let message: String
         var id: String { track.id }
@@ -42,8 +47,18 @@ final class DownloadManager {
             lastError = error.localizedDescription
         }
         refresh()
-        if let data = try? Data(contentsOf: queueFile), let pending = try? JSONDecoder().decode([Track].self, from: data) {
-            download(pending)
+        guard FileManager.default.fileExists(atPath: queueFile.path) else { return }
+        do {
+            let data = try Data(contentsOf: queueFile)
+            let decoder = JSONDecoder()
+            if let snapshot = try? decoder.decode(Snapshot.self, from: data) {
+                failures = snapshot.failures
+                download(snapshot.pending)
+            } else {
+                download(try decoder.decode([Track].self, from: data))
+            }
+        } catch {
+            lastError = error.localizedDescription
         }
     }
 
@@ -107,7 +122,8 @@ final class DownloadManager {
     // Keep the active track at the front so interrupted transfers restart on launch.
     private func updateQueue() {
         do {
-            try JSONEncoder().encode(queue).write(to: queueFile, options: .atomic)
+            let snapshot = Snapshot(pending: queue, failures: failures)
+            try JSONEncoder().encode(snapshot).write(to: queueFile, options: .atomic)
         } catch {
             lastError = error.localizedDescription
         }
@@ -163,8 +179,8 @@ final class DownloadManager {
     func remove(_ track: Track) { remove(ids: [track.id]) }
 
     func removeAll() {
-        cancelAll()
         failures.removeAll()
+        cancelAll()
         remove(ids: downloadedIds)
     }
 

@@ -3,6 +3,15 @@ import SwiftData
 import XCTest
 @testable import Fikel
 
+private final class OfflineProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+}
+
 private final class AudioProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -39,6 +48,29 @@ private final class AudioProtocol: URLProtocol {
 
 final class DownloadManagerTests: XCTestCase {
     @MainActor
+    func testOfflineRelaunchPreservesFailedDownloadForRetry() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try ModelContainer(for: DownloadedTrack.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let track = Track(id: "song", title: "Song", artist: "Artist")
+        try JSONEncoder().encode([track]).write(to: directory.appending(path: "queue.json"))
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OfflineProtocol.self]
+        let api = APIClient()
+        let offline = DownloadManager(api: api, context: container.mainContext, directory: directory, session: URLSession(configuration: config))
+        for _ in 0..<100 where !offline.queue.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(offline.failures.map(\.track), [track])
+        config.protocolClasses = [AudioProtocol.self]
+        let online = DownloadManager(api: api, context: container.mainContext, directory: directory, session: URLSession(configuration: config))
+        XCTAssertEqual(online.failures.map(\.track), [track])
+        online.download(online.failures.map(\.track))
+        for _ in 0..<100 where !online.queue.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(online.isDownloaded(track))
+        XCTAssertTrue(online.failures.isEmpty)
+    }
+
+    @MainActor
     func testQueueRecoveryValidationAndOfflinePlayback() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -66,6 +98,8 @@ final class DownloadManagerTests: XCTestCase {
         session.invalidateAndCancel()
         let reopened = DownloadManager(api: api, context: container.mainContext, directory: directory, session: session)
         XCTAssertEqual(reopened.tracks.map(\.id), [first.id, second.id])
+        XCTAssertEqual(reopened.failures.map(\.track), [invalid])
+        XCTAssertTrue(reopened.queue.isEmpty)
         let url = try XCTUnwrap(reopened.localURL(for: first.id))
         XCTAssertTrue(url.isFileURL)
         let decoded = try AVAudioFile(forReading: url)
@@ -76,5 +110,8 @@ final class DownloadManagerTests: XCTestCase {
         reopened.removeAll()
         XCTAssertEqual(reopened.bytesUsed, 0)
         XCTAssertTrue(reopened.tracks.isEmpty)
+        let cleared = DownloadManager(api: api, context: container.mainContext, directory: directory, session: session)
+        XCTAssertTrue(cleared.failures.isEmpty)
+        XCTAssertTrue(cleared.queue.isEmpty)
     }
 }
