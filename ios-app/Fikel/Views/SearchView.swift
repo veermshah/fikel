@@ -37,7 +37,7 @@ struct SearchView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Search")
-        .searchable(text: $model.query, prompt: model.mode == .vibe ? "Describe a vibe" : "Songs, artists, albums")
+        .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: model.mode == .vibe ? "Describe a vibe" : "Songs, artists, albums")
         .onChange(of: model.query) { model.search(api: api) }
         .onChange(of: model.mode) { model.search(api: api, debounce: false) }
         .onSubmit(of: .search) { model.search(api: api, debounce: false) }
@@ -160,6 +160,8 @@ struct ArtistDetailView: View {
                         if let first = artist.songs.first {
                             Button { player.startRadio(from: first) } label: { Label("Artist Radio", systemImage: "dot.radiowaves.left.and.right") }
                                 .buttonStyle(.borderedProminent)
+                                .buttonBorderShape(.capsule)
+                                .foregroundStyle(.black)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -187,6 +189,29 @@ struct ArtistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             do { artist = try await api.artist(id) } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// Resolves the YouTube Music artist page behind a song's artist credit.
+struct TrackArtistView: View {
+    @Environment(APIClient.self) private var api
+    let track: Track
+    @State private var artist: ArtistSummary?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let id = artist?.id {
+                ArtistDetailView(id: id, name: artist?.name ?? track.artist)
+            } else if let error {
+                ErrorBanner(message: error)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: track.id) {
+            do { artist = try await api.artist(for: track.id) } catch { self.error = "Couldn’t find \(track.artist) on YouTube Music." }
         }
     }
 }

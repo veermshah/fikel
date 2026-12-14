@@ -139,6 +139,19 @@ async def watch_playlist(video_id: str, limit: int = 25, pace: bool = False) -> 
     return _tracks((data or {}).get("tracks"))
 
 
+async def track_artist(video_id: str, name: str | None = None) -> dict | None:
+    """The artist page for a song's primary credit, preferring YouTube Music's own artist link."""
+    seed = next((t for t in await watch_playlist(video_id, limit=5) if t["id"] == video_id), None)
+    if seed and (seed.get("artist_channel_id") or "").startswith("UC"):
+        return {"id": seed["artist_channel_id"], "name": seed["primary_artist"]}
+    name = (seed or {}).get("primary_artist") or name
+    if not name:
+        return None
+    artists = [_normalize_artist(a) for a in await search(name, "artists", 5) if a.get("browseId")]
+    wanted = artist_key(name)
+    return next((a for a in artists if artist_key(a["name"] or "") == wanted), artists[0] if artists else None)
+
+
 async def song(video_id: str, pace: bool = False) -> dict | None:
     data = await _cached(f"ytm:song:{video_id}", SONG_TTL, "get_song", video_id, pace=pace)
     return normalize_track((data or {}).get("videoDetails"))

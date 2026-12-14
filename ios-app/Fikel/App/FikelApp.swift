@@ -13,7 +13,7 @@ struct FikelApp: App {
                 .environment(services.player)
                 .environment(services.downloads)
                 .preferredColorScheme(.dark)
-                .tint(Theme.accent)
+                .tint(.white)
                 .task { await services.telemetry.flushPending() }
         }
         .modelContainer(services.container)

@@ -158,6 +158,7 @@ final class APIClient {
     func lyrics(for trackId: String) async throws -> LyricsResponse { try await get("api/lyrics/\(trackId)") }
     func album(_ id: String) async throws -> AlbumDetail { try await get("api/browse/album/\(id)") }
     func artist(_ id: String) async throws -> ArtistDetail { try await get("api/browse/artist/\(id)") }
+    func artist(for trackId: String) async throws -> ArtistSummary { try await get("api/tracks/\(trackId)/artist") }
     func remotePlaylist(_ id: String) async throws -> RemotePlaylistDetail { try await get("api/browse/playlist/\(id)") }
 
     func library() async throws -> [Track] {

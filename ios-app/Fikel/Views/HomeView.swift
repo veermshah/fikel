@@ -12,14 +12,27 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform").font(.title2.weight(.black)).foregroundStyle(Theme.gradient)
+                    Text("Fikel").font(.system(size: 26, weight: .heavy)).tracking(-0.6)
+                    Spacer()
+                    AudioRoutePicker().frame(width: 40, height: 40)
+                    Button { showingImport = true } label: {
+                        Image(systemName: "square.and.arrow.down").font(.title3).frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel("Import from YouTube Music")
+                }
+                .padding(.horizontal)
+                .padding(.bottom, -14)
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if !downloads.tracks.isEmpty || showDownloads {
                             Button { showDownloads.toggle() } label: {
                                 Label("Downloads", systemImage: "arrow.down.circle.fill")
-                                    .font(.subheadline.bold()).padding(10)
+                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 9)
                                     .foregroundStyle(showDownloads ? Color.black : .white)
-                                    .background(.white.opacity(showDownloads ? 1 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(showDownloads ? Color.white : Theme.chip, in: RoundedRectangle(cornerRadius: 8))
                             }
                         }
                         ForEach(ExplorationLevel.allCases) { level in
@@ -28,10 +41,10 @@ struct HomeView: View {
                                 showDownloads = false
                                 player.exploration = level.rawValue
                             } label: {
-                                Text(level.label).font(.subheadline.weight(.medium))
-                                    .padding(.horizontal, 16).padding(.vertical, 10)
+                                Text(level.label).font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14).padding(.vertical, 9)
                                     .foregroundStyle(selected ? Color.black : .white)
-                                    .background(.white.opacity(selected ? 1 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(selected ? Color.white : Theme.chip, in: RoundedRectangle(cornerRadius: 8))
                             }
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
@@ -39,7 +52,7 @@ struct HomeView: View {
                     .padding(.horizontal)
                 }
 
-                if showDownloads || (model.home == nil && !downloads.tracks.isEmpty) {
+                if showDownloads || (model.home == nil && model.error != nil && !downloads.tracks.isEmpty) {
                     VStack(spacing: 12) {
                         HStack {
                             Text("On this iPhone").font(.title.bold())
@@ -78,16 +91,13 @@ struct HomeView: View {
             .padding(.vertical)
             .padding(.bottom, 80)
         }
-        .background(Theme.background)
-        .navigationTitle("Fikel")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { AudioRoutePicker().frame(width: 40, height: 40) }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showingImport = true } label: { Image(systemName: "square.and.arrow.down") }
-                    .accessibilityLabel("Import from YouTube Music")
-            }
+        .background(alignment: .top) {
+            LinearGradient(colors: [Theme.accent2.opacity(0.35), Theme.accent.opacity(0.08), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 360)
+                .ignoresSafeArea()
         }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
         .refreshable { await reload(refresh: true) }
         .task(id: showDownloads ? nil : player.exploration) { await reload() }
         .sheet(isPresented: $showingImport, onDismiss: { Task { await reload(refresh: true) } }) { ImportView() }
@@ -121,8 +131,11 @@ struct HomeView: View {
 
     private func quickPicks(_ tracks: [Track]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Quick picks").font(.title.bold())
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Start radio from a song").font(.footnote).foregroundStyle(.white.opacity(0.6))
+                    Text("Quick picks").font(.system(size: 26, weight: .bold))
+                }
                 Spacer()
                 Button("Play all") { player.play(tracks) }
                     .font(.subheadline.bold()).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.white)
@@ -154,7 +167,7 @@ struct HomeView: View {
 
     private var playlists: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Your playlists").font(.title2.bold())
+            Text("Your playlists").font(.system(size: 22, weight: .bold))
             ForEach(recentPlaylists) { playlist in
                 NavigationLink {
                     PlaylistDetailView(id: playlist.id)
@@ -169,12 +182,12 @@ struct HomeView: View {
 
     private func quickPick(_ title: String, artwork: URL?) -> some View {
         HStack(spacing: 8) {
-            ArtworkView(url: artwork, size: 44, cornerRadius: 5, placeholderKey: title)
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            ArtworkView(url: artwork, size: 52, cornerRadius: 0, placeholderKey: title)
+            Text(title).font(.subheadline.weight(.bold)).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(6)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -210,7 +223,7 @@ private struct MixShelf: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(mix.title).font(.title2.bold())
+                        Text(mix.title).font(.system(size: 22, weight: .bold))
                         if let subtitle = mix.subtitle, !subtitle.isEmpty {
                             Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -227,9 +240,9 @@ private struct MixShelf: View {
                     ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { index, track in
                         Button { player.play(mix.tracks, startAt: index) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                ArtworkView(url: track.artworkURL, size: 158, cornerRadius: 6, placeholderKey: track.id)
-                                Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                ArtworkView(url: track.artworkURL, size: 158, cornerRadius: 4, placeholderKey: track.id)
+                                Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(track.artist).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                             }
                             .frame(width: 158, alignment: .leading)
                         }

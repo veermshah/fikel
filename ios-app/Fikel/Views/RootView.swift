@@ -27,18 +27,12 @@ struct RootView: View {
     }
 
     var body: some View {
-        Group {
-            if #available(iOS 26.1, *) {
-                tabs.tabViewBottomAccessory(isEnabled: player.current != nil) { miniPlayer }
-            } else {
-                tabs.safeAreaInset(edge: .bottom, spacing: 0) {
-                    if player.current != nil {
-                        miniPlayer
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                            .padding(.horizontal, 8)
-                            .padding(.bottom, 54)
-                    }
-                }
+        tabs.overlay(alignment: .bottom) {
+            if player.current != nil {
+                miniPlayer
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 58)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -73,6 +67,7 @@ struct AudioRoutePicker: UIViewRepresentable {
 
 struct MiniPlayerView: View {
     @Environment(PlayerService.self) private var player
+    @State private var tint = Color(white: 0.2)
     let expand: () -> Void
 
     var body: some View {
@@ -80,10 +75,10 @@ struct MiniPlayerView: View {
             HStack(spacing: 0) {
                 Button(action: expand) {
                     HStack(spacing: 10) {
-                        ArtworkView(url: track.artworkURL, size: 38, cornerRadius: 5, placeholderKey: track.id)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        ArtworkView(url: track.artworkURL, size: 40, cornerRadius: 4, placeholderKey: track.id)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(track.title).font(.system(size: 14, weight: .bold)).lineLimit(1)
+                            Text(track.artist).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -102,15 +97,30 @@ struct MiniPlayerView: View {
                     .accessibilityLabel("Next song")
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.leading, 8)
+            .padding(.trailing, 4)
+            .padding(.vertical, 8)
             .overlay(alignment: .bottom) {
                 GeometryReader { proxy in
-                    Capsule().fill(Theme.accent)
-                        .frame(width: proxy.size.width * (player.duration > 0 ? min(player.position / player.duration, 1) : 0), height: 2)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule().fill(.white)
+                            .frame(width: proxy.size.width * (player.duration > 0 ? min(player.position / player.duration, 1) : 0))
+                    }
                 }
                 .frame(height: 2)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 8)
+            }
+            .background {
+                LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .leading, endPoint: .trailing)
+                    .overlay(Color.black.opacity(0.25))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+            .task(id: track.artworkURL) {
+                if let color = await ArtworkTint.color(for: track.artworkURL) {
+                    withAnimation(.easeInOut(duration: 0.5)) { tint = color }
+                }
             }
         }
     }

@@ -124,6 +124,7 @@ struct LibraryView: View {
             HStack {
                 Button { player.play(tracks, radio: section != .downloads) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
+                    .foregroundStyle(.black)
                 Button { player.play(tracks.shuffled(), radio: section != .downloads) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
                 if section == .liked { DownloadAllButton(tracks: tracks) }

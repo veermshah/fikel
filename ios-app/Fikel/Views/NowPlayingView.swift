@@ -9,6 +9,8 @@ struct NowPlayingView: View {
     @Environment(DownloadManager.self) private var downloads
     @State private var panel: Panel = .artwork
     @State private var scrubbing: Double?
+    @State private var artistTrack: Track?
+    @State private var tint = Color(white: 0.2)
 
     var body: some View {
         if let track = player.current {
@@ -36,7 +38,7 @@ struct NowPlayingView: View {
                             .padding(.horizontal, 2)
                             .frame(maxHeight: .infinity)
                     case .lyrics: LyricsView(track: track).id(track.id)
-                    case .queue: QueueView()
+                    case .queue: QueueView { withAnimation(.spring(duration: 0.3)) { panel = .artwork } }
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -44,7 +46,10 @@ struct NowPlayingView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.title).font(.title2.bold()).lineLimit(1)
-                        Text(track.artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                        Button { artistTrack = track } label: {
+                            Text(track.artist).font(.title3).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                        }
+                        .accessibilityHint("Opens the artist page")
                     }
                     Spacer(minLength: 4)
                     Button { player.toggleLike(track) } label: {
@@ -80,8 +85,12 @@ struct NowPlayingView: View {
                     Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }
                     Spacer()
                     Button { player.togglePlayPause() } label: {
-                        Image(systemName: player.isPlaying || player.isBuffering ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
+                        Image(systemName: player.isPlaying || player.isBuffering ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.black)
                             .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 72, height: 72)
+                            .background(.white, in: Circle())
                     }
                     Spacer()
                     Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }
@@ -89,8 +98,8 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 30)
 
                 HStack {
-                    panelButton(.queue, title: "Up next", icon: "list.bullet")
-                    panelButton(.lyrics, title: "Lyrics", icon: "quote.bubble")
+                    panelButton(.queue, title: "Up next")
+                    panelButton(.lyrics, title: "Lyrics")
                     Spacer(minLength: 0)
                     Button {
                         if downloads.isQueued(track) { downloads.cancel(track) }
@@ -119,37 +128,55 @@ struct NowPlayingView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .buttonStyle(.plain)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24).onEnded { value in
+                    let dy = value.translation.height
+                    if panel == .artwork, dy < -70, abs(dy) > abs(value.translation.width) * 1.5 {
+                        withAnimation(.spring(duration: 0.3)) { panel = .queue }
+                    }
+                }
+            )
             .onChange(of: track.id) { scrubbing = nil }
+            .task(id: track.artworkURL) {
+                if let color = await ArtworkTint.color(for: track.artworkURL) {
+                    withAnimation(.easeInOut(duration: 0.6)) { tint = color }
+                }
+            }
+            .sheet(item: $artistTrack) { track in
+                NavigationStack {
+                    TrackArtistView(track: track)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) { Button("Done") { artistTrack = nil } }
+                        }
+                }
+            }
             .sheet(item: $playlistPresenter.track) { track in
                 AddToPlaylistView(track: track).presentationDetents([.medium, .large])
             }
             .background {
-                ZStack {
-                    ArtworkView(url: track.artworkURL, cornerRadius: 0, placeholderKey: track.id)
-                        .scaledToFill()
-                        .blur(radius: 80)
-                        .opacity(0.55)
-                    Color.black.opacity(0.35)
-                }
-                .ignoresSafeArea()
+                LinearGradient(colors: [tint, tint.opacity(0.45), .black], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
             }
         } else {
             ContentUnavailableView("Nothing playing", systemImage: "music.note")
         }
     }
 
-    private func panelButton(_ target: Panel, title: String, icon: String) -> some View {
+    private func panelButton(_ target: Panel, title: String) -> some View {
         Button {
             withAnimation(.spring(duration: 0.3)) { panel = panel == target ? .artwork : target }
         } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundStyle(panel == target ? Color.black : .white)
-            .background(.white.opacity(panel == target ? 1 : 0.1), in: RoundedRectangle(cornerRadius: 12))
+            Text(title.uppercased())
+                .font(.system(size: 13, weight: .bold))
+                .tracking(0.8)
+                .lineLimit(1)
+                .foregroundStyle(.white.opacity(panel == target ? 1 : 0.55))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(.white).frame(width: 28, height: 3).opacity(panel == target ? 1 : 0)
+                }
         }
+        .accessibilityAddTraits(panel == target ? .isSelected : [])
     }
 }
 
@@ -209,16 +236,28 @@ struct LyricsView: View {
 
 struct QueueView: View {
     @Environment(PlayerService.self) private var player
+    @State private var editMode: EditMode = .inactive
+    var close: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Up next").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Up next").font(.title2.bold())
+                    Text("Hold and drag to reorder, swipe to remove").font(.caption).foregroundStyle(.white.opacity(0.6))
+                }
                 if player.generatingQueue { ProgressView().controlSize(.small) }
                 Spacer()
-                if !player.upcoming.isEmpty { EditButton() }
+                if !player.upcoming.isEmpty {
+                    Button(editMode.isEditing ? "Done" : "Edit") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .font(.subheadline.bold())
+                }
             }
             .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 24).onEnded { if $0.translation.height > 60 { close() } })
             List {
                 ForEach(Array(player.upcoming.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track, play: { player.playUpcoming(at: index) }, showMenu: false)
@@ -231,6 +270,8 @@ struct QueueView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .environment(\.editMode, $editMode)
+            .onChange(of: player.upcoming.isEmpty) { if $1 { editMode = .inactive } }
             .overlay {
                 if player.upcoming.isEmpty && !player.generatingQueue {
                     Text("Queue is empty").foregroundStyle(.secondary)

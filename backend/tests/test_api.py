@@ -113,6 +113,27 @@ def test_radio_excludes_seed_and_queue(client):
     assert all(t["stream_url"] == f"/api/stream/{t['id']}" for t in tracks)
 
 
+def test_track_artist_prefers_linked_channel_then_searches_by_name(client, monkeypatch):
+    from app.services import ytmusic
+
+    linked = {"videoId": TRACK, "title": "Song", "artists": [{"name": "Linked", "id": "UClinked"}, {"name": "Guest", "id": "UCguest"}]}
+    unlinked = {**linked, "artists": [{"name": "Searched Artist"}]}
+    seeds = [linked]
+
+    async def watch_playlist(video_id, limit=25, pace=False):
+        return [ytmusic.normalize_track(seed) for seed in seeds]
+
+    async def search(query, filter=None, limit=20):
+        assert (query, filter) == ("Searched Artist", "artists")
+        return [{"browseId": "UCother", "artist": "Other"}, {"browseId": "UCsearched", "artist": "Searched Artist"}]
+
+    monkeypatch.setattr(ytmusic, "watch_playlist", watch_playlist)
+    monkeypatch.setattr(ytmusic, "search", search)
+    assert client.get(f"/api/tracks/{TRACK}/artist").json() == {"id": "UClinked", "name": "Linked"}
+    seeds[0] = unlinked
+    assert client.get(f"/api/tracks/{TRACK}/artist").json()["id"] == "UCsearched"
+
+
 def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkeypatch):
     from app.services import ytmusic
 
