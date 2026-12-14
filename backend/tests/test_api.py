@@ -132,6 +132,13 @@ def test_track_artist_prefers_linked_channel_then_searches_by_name(client, monke
     assert client.get(f"/api/tracks/{TRACK}/artist").json() == {"id": "UClinked", "name": "Linked"}
     seeds[0] = unlinked
     assert client.get(f"/api/tracks/{TRACK}/artist").json()["id"] == "UCsearched"
+    seeds[0] = {**linked, "artists": [{"name": "Unknown Credit"}]}
+    monkeypatch.setattr(ytmusic, "search", lambda *a, **k: _async([{"browseId": "UCother", "artist": "Other"}]))
+    assert client.get(f"/api/tracks/{TRACK}/artist").status_code == 404
+
+
+async def _async(value):
+    return value
 
 
 def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkeypatch):

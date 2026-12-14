@@ -149,7 +149,7 @@ async def track_artist(video_id: str, name: str | None = None) -> dict | None:
         return None
     artists = [_normalize_artist(a) for a in await search(name, "artists", 5) if a.get("browseId")]
     wanted = artist_key(name)
-    return next((a for a in artists if artist_key(a["name"] or "") == wanted), artists[0] if artists else None)
+    return next((a for a in artists if artist_key(a["name"] or "") == wanted), None)
 
 
 async def song(video_id: str, pace: bool = False) -> dict | None:
