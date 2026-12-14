@@ -49,7 +49,7 @@ async def stream(video_id: str, request: Request):
     path = ytdlp.cached_audio_path(video_id)
     if path is not None:
         return FileResponse(path, media_type=ytdlp.mime_for(path))
-    if time.monotonic() < _proxy_retry_at or ytdlp.download_in_progress(video_id):
+    if time.monotonic() < _proxy_retry_at:
         return await _serve_download(video_id)
     try:
         info, upstream = await _open_upstream(video_id, request.headers.get("range"))
