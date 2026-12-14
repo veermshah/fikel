@@ -41,7 +41,9 @@ struct TrackRow: View {
                     .foregroundStyle(player.current?.id == track.id ? Theme.accent : .primary)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    if downloads.isDownloaded(track) {
+                    if downloads.isQueued(track) {
+                        Image(systemName: "clock.arrow.circlepath").font(.caption2).foregroundStyle(Theme.accent)
+                    } else if downloads.isDownloaded(track) {
                         Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.accent)
                     }
                     Text(subtitle ?? track.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -85,6 +87,8 @@ struct TrackMenuItems: View {
         Button { AddToPlaylistPresenter.shared.track = track } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
         if downloads.isDownloaded(track) {
             Button(role: .destructive) { downloads.remove(track) } label: { Label("Remove Download", systemImage: "trash") }
+        } else if downloads.isQueued(track) {
+            Button { downloads.cancel(track) } label: { Label("Cancel Download", systemImage: "xmark.circle") }
         } else {
             Button { downloads.download(track) } label: { Label("Download", systemImage: "arrow.down.circle") }
         }
@@ -99,9 +103,33 @@ final class AddToPlaylistPresenter {
     var track: Track?
 }
 
+struct DownloadAllButton: View {
+    @Environment(DownloadManager.self) private var downloads
+    let tracks: [Track]
+
+    var body: some View {
+        let ids = Set(tracks.map(\.id))
+        let remaining = ids.subtracting(downloads.downloadedIds)
+        let queued = remaining.isSubset(of: Set(downloads.queue.map(\.id)))
+        Button { downloads.download(tracks) } label: {
+            if remaining.isEmpty {
+                Label("Downloaded", systemImage: "checkmark.circle.fill")
+            } else if queued {
+                ProgressView(value: Double(ids.count - remaining.count), total: Double(ids.count))
+                    .progressViewStyle(.circular)
+                    .accessibilityLabel("\(remaining.count) downloads remaining")
+            } else {
+                Label("Download all", systemImage: "arrow.down.circle")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.bordered)
+        .disabled(queued)
+    }
+}
+
 struct TrackListView: View {
     @Environment(PlayerService.self) private var player
-    @Environment(DownloadManager.self) private var downloads
     let title: String
     var subtitle: String? = nil
     var artworkURL: URL? = nil
@@ -125,9 +153,7 @@ struct TrackListView: View {
                             .buttonStyle(.borderedProminent)
                         Button { player.play(tracks.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered)
-                        Button { downloads.download(tracks) } label: { Image(systemName: "arrow.down.circle") }
-                            .buttonStyle(.bordered)
-                            .accessibilityLabel("Download all")
+                        DownloadAllButton(tracks: tracks)
                     }
                     .controlSize(.large)
                     .disabled(tracks.isEmpty)

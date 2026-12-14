@@ -30,11 +30,22 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+  FikelTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FikelTests]
+    dependencies:
+      - target: Fikel
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Fikel:
     build:
       targets:
         Fikel: all
+    test:
+      targets: [FikelTests]
     run:
       config: Debug
     archive:

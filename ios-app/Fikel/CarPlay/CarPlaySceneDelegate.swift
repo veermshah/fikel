@@ -1,5 +1,6 @@
 #if ENABLE_CARPLAY
 import CarPlay
+import Observation
 import UIKit
 
 /// CarPlay audio app: Home mixes and Liked songs as list templates, plus the system Now Playing screen.
@@ -14,7 +15,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             home.tabImage = UIImage(systemName: "house.fill")
             let liked = CPListTemplate(title: "Liked", sections: [])
             liked.tabImage = UIImage(systemName: "heart.fill")
-            let tabs = CPTabBarTemplate(templates: [home, liked])
+            let downloads = CPListTemplate(title: "Downloads", sections: [])
+            downloads.tabImage = UIImage(systemName: "arrow.down.circle.fill")
+            updateDownloads(downloads)
+            let tabs = CPTabBarTemplate(templates: [home, liked, downloads])
             interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
             await load(home: home, liked: liked)
         }
@@ -46,12 +50,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     @MainActor
-    private func trackItems(_ tracks: [Track]) -> [CPListItem] {
+    private func updateDownloads(_ template: CPListTemplate) {
+        let tracks = withObservationTracking {
+            AppServices.shared.downloads.tracks
+        } onChange: { [weak self, weak template] in
+            Task { @MainActor in
+                if let template { self?.updateDownloads(template) }
+            }
+        }
+        template.updateSections([CPListSection(items: trackItems(tracks, radio: false))])
+    }
+
+    @MainActor
+    private func trackItems(_ tracks: [Track], radio: Bool = true) -> [CPListItem] {
         tracks.enumerated().map { index, track in
             let item = CPListItem(text: track.title, detailText: track.artist)
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
-                    AppServices.shared.player.play(tracks, startAt: index)
+                    AppServices.shared.player.play(tracks, startAt: index, radio: radio)
                     self?.interfaceController?.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
                     completion()
                 }

@@ -31,7 +31,9 @@ final class PlayerService {
     private var timeObserver: Any?
     private var observations: [NSKeyValueObservation] = []
     private var radioSeed: String?
-    private var fetchingRadio = false
+    private var queueID = UUID()
+    private var fetchingRadio: UUID?
+    var allowsRadio: Bool { radioSeed != nil }
     private var artworkTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
 
@@ -50,7 +52,9 @@ final class PlayerService {
     func play(_ tracks: [Track], startAt index: Int = 0, radio: Bool = true) {
         guard tracks.indices.contains(index) else { return }
         reportSkipIfNeeded()
-        if let current { history.append(current) }
+        queueID = UUID()
+        if !radio || !allowsRadio { history.removeAll() }
+        else if let current { history.append(current) }
         current = tracks[index]
         upcoming = Array(tracks[(index + 1)...])
         radioSeed = radio ? tracks[index].id : nil
@@ -90,9 +94,11 @@ final class PlayerService {
 
     func next() {
         guard !upcoming.isEmpty else {
+            guard allowsRadio else { return }
+            let id = queueID
             Task {
                 await extendRadio(force: true)
-                if !upcoming.isEmpty { next() }
+                if id == queueID, !upcoming.isEmpty { next() }
             }
             return
         }
@@ -211,9 +217,14 @@ final class PlayerService {
         if upcoming.isEmpty {
             current = nil
             isPlaying = false
+            guard allowsRadio else {
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+                return
+            }
+            let id = queueID
             Task {
                 await extendRadio(force: true)
-                if !upcoming.isEmpty {
+                if id == queueID, current == nil, !upcoming.isEmpty {
                     current = upcoming.removeFirst()
                     rebuildPlayerQueue()
                     player.play()
@@ -235,13 +246,15 @@ final class PlayerService {
 
     /// Infinite queue: keep appending radio recommendations seeded from the current track.
     private func extendRadio(force: Bool = false) async {
-        guard autoplay, !fetchingRadio, force || upcoming.count < 3 else { return }
-        guard let seed = current?.id ?? radioSeed ?? history.last?.id else { return }
-        fetchingRadio = true
-        defer { fetchingRadio = false }
+        let id = queueID
+        guard let radioSeed, autoplay, fetchingRadio != id, force || upcoming.count < 3 else { return }
+        let seed = current?.id ?? radioSeed
+        fetchingRadio = id
+        defer { if fetchingRadio == id { fetchingRadio = nil } }
         let exclude = (history.map(\.id) + [seed] + upcoming.map(\.id))
         do {
             let response = try await api.radio(seed: seed, exploration: exploration, exclude: exclude)
+            guard id == queueID, autoplay else { return }
             let known = Set(exclude)
             let fresh = response.tracks.filter { !known.contains($0.id) }
             guard !fresh.isEmpty else { return }
@@ -249,6 +262,7 @@ final class PlayerService {
             upcoming.append(contentsOf: fresh)
             if wasEmpty { syncLookahead() }
         } catch {
+            guard id == queueID else { return }
             lastError = "Couldn't extend the queue: \(error.localizedDescription)"
         }
     }
