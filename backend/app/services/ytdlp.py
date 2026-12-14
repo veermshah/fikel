@@ -93,6 +93,11 @@ async def resolve_stream(video_id: str) -> StreamInfo:
     return stream
 
 
+def download_in_progress(video_id: str) -> bool:
+    lock = _download_locks.get(video_id)
+    return lock is not None and lock.locked()
+
+
 async def download(video_id: str) -> tuple[Path, dict | None]:
     """Download audio into the cache (idempotent). Returns (path, yt-dlp metadata or None if already cached)."""
     if not is_video_id(video_id):
