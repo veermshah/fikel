@@ -27,7 +27,9 @@ struct RootView: View {
     }
 
     var body: some View {
-        tabs.overlay(alignment: .bottom) {
+        tabs
+        .contentMargins(.bottom, player.current == nil ? 0 : 72, for: .scrollContent)
+        .overlay(alignment: .bottom) {
             if player.current != nil {
                 miniPlayer
                     .padding(.horizontal, 8)
