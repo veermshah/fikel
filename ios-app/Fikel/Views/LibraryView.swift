@@ -17,6 +17,15 @@ struct LibraryView: View {
     @State private var error: String?
     @State private var creating = false
     @State private var newName = ""
+    @State private var filter = ""
+
+    private var filteredDownloads: [Track] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return downloads.tracks }
+        return downloads.tracks.filter { track in
+            [track.title, track.artist, track.album ?? ""].contains { $0.localizedStandardContains(query) }
+        }
+    }
 
     var body: some View {
         List {
@@ -27,12 +36,40 @@ struct LibraryView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
+            if section != .downloads, !downloads.failures.isEmpty || !downloads.queue.isEmpty {
+                Button { section = .downloads } label: {
+                    if !downloads.failures.isEmpty {
+                        Label("Review failed downloads (\(downloads.failures.count))", systemImage: "exclamationmark.circle")
+                    } else {
+                        Label("Downloading · \(downloads.queue.count) left", systemImage: "arrow.down.circle")
+                    }
+                }
+            }
             if let error, section != .downloads {
                 ErrorBanner(message: error) { Task { await load() } }
             }
             switch section {
             case .liked: trackSection(liked, empty: "Songs you like show up here.")
-            case .downloads: trackSection(downloads.tracks, empty: "Download songs to listen offline.")
+            case .downloads:
+                DownloadActivity()
+                if !downloads.tracks.isEmpty {
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                        TextField("Search downloads", text: $filter)
+                            .autocorrectionDisabled()
+                        if !filter.isEmpty {
+                            Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .accessibilityLabel("Clear search").buttonStyle(.borderless)
+                        }
+                    }
+                    .padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .listRowSeparator(.hidden)
+                    Text("\(downloads.tracks.count) saved · \(ByteCountFormatter.string(fromByteCount: downloads.bytesUsed, countStyle: .file))")
+                        .font(.subheadline).foregroundStyle(.secondary).listRowSeparator(.hidden)
+                    trackSection(filteredDownloads, empty: "No songs match your search.")
+                } else if downloads.queue.isEmpty && downloads.failures.isEmpty {
+                    trackSection([], empty: "Open a song’s menu and choose Download to listen offline.")
+                }
             case .playlists:
                 ForEach(playlists) { playlist in
                     NavigationLink { PlaylistDetailView(id: playlist.id) } label: {
@@ -71,6 +108,7 @@ struct LibraryView: View {
             }
             Button("Cancel", role: .cancel) { newName = "" }
         }
+        .onChange(of: downloads.tracks.isEmpty) { _, empty in if empty { filter = "" } }
         .refreshable { await load() }
         .task(id: section) { await load() }
         .contentMargins(.bottom, 80, for: .scrollContent)
@@ -83,14 +121,15 @@ struct LibraryView: View {
                 .listRowBackground(Color.clear)
         } else {
             HStack {
-                Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                Button { player.play(tracks, radio: section != .downloads) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
-                Button { player.play(tracks.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
+                Button { player.play(tracks.shuffled(), radio: section != .downloads) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
+                if section == .liked { DownloadAllButton(tracks: tracks) }
             }
             .listRowSeparator(.hidden)
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track).onTapGesture { player.play(tracks, startAt: index) }
+                TrackRow(track: track).onTapGesture { player.play(tracks, startAt: index, radio: section != .downloads) }
             }
         }
     }
@@ -108,6 +147,63 @@ struct LibraryView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+private struct DownloadActivity: View {
+    @Environment(DownloadManager.self) private var downloads
+    @State private var expanded = false
+
+    var body: some View {
+        if let active = downloads.queue.first {
+            HStack {
+                ProgressView()
+                VStack(alignment: .leading) {
+                    Text(active.title).lineLimit(1)
+                    Text("Downloading · \(downloads.queue.count) left").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                cancelButton(active)
+            }
+            if downloads.queue.count > 1 {
+                DisclosureGroup("Up next (\(downloads.queue.count - 1))", isExpanded: $expanded) {
+                    ForEach(downloads.queue.dropFirst()) { track in
+                        HStack {
+                            Text(track.title).lineLimit(1)
+                            Spacer()
+                            cancelButton(track)
+                        }
+                    }
+                    Button("Cancel all", role: .destructive) { downloads.cancelAll() }.buttonStyle(.borderless)
+                }
+            }
+        }
+        if !downloads.failures.isEmpty {
+            HStack {
+                Text("Failed downloads").font(.headline)
+                Spacer()
+                Button("Retry all") { downloads.download(downloads.failures.map(\.track)) }.buttonStyle(.borderless)
+            }
+            ForEach(downloads.failures) { failure in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(failure.track.title).lineLimit(1)
+                        Text(failure.message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Retry") { downloads.download(failure.track) }.buttonStyle(.bordered)
+                    cancelButton(failure.track)
+                }
+            }
+        }
+    }
+
+    private func cancelButton(_ track: Track) -> some View {
+        Button { downloads.cancel(track) } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(downloads.isQueued(track) ? "Cancel \(track.title)" : "Dismiss \(track.title)")
     }
 }
 

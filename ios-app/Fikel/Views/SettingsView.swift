@@ -45,8 +45,9 @@ struct SettingsView: View {
 
             Section("Downloads") {
                 LabeledContent("Downloaded songs", value: "\(downloads.downloadedIds.count)")
+                LabeledContent("On this device", value: ByteCountFormatter.string(fromByteCount: downloads.bytesUsed, countStyle: .file))
                 Button("Remove all downloads", role: .destructive) { confirmingClear = true }
-                    .disabled(downloads.downloadedIds.isEmpty)
+                    .disabled(downloads.downloadedIds.isEmpty && downloads.queue.isEmpty)
             }
 
             Section("About") {
@@ -56,7 +57,7 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .task { await check() }
-        .confirmationDialog("Remove all downloaded songs?", isPresented: $confirmingClear, titleVisibility: .visible) {
+        .confirmationDialog("Cancel pending downloads and remove all downloaded songs?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Remove all", role: .destructive) { downloads.removeAll() }
         }
     }

@@ -1,100 +1,185 @@
-import Foundation
+import AVFoundation
 import Observation
 import SwiftData
 
-/// Offline downloads: audio files in Application Support, metadata in SwiftData.
 @MainActor
 @Observable
 final class DownloadManager {
+    struct Failure: Identifiable {
+        let track: Track
+        let message: String
+        var id: String { track.id }
+    }
+
     private(set) var downloadedIds: Set<String> = []
-    private(set) var inProgress: Set<String> = []
+    private(set) var tracks: [Track] = []
+    private(set) var bytesUsed: Int64 = 0
+    private(set) var queue: [Track] = []
+    private(set) var failures: [Failure] = []
     var lastError: String?
 
     private let api: APIClient
     private let context: ModelContext
+    private let directory: URL
+    private let session: URLSession
+    private var active: Task<Void, Never>?
+    private var queueFile: URL { directory.appending(path: "queue.json") }
 
-    static let directory: URL = {
-        let url = URL.applicationSupportDirectory.appending(path: "Downloads", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var mutable = url
-        try? mutable.setResourceValues(values)
-        return url
-    }()
-
-    init(api: APIClient, context: ModelContext) {
+    init(api: APIClient, context: ModelContext,
+         directory: URL = URL.applicationSupportDirectory.appending(path: "Downloads", directoryHint: .isDirectory),
+         session: URLSession = .shared) {
         self.api = api
-        self.context = context
+        self.context = ModelContext(context.container)
+        self.directory = directory
+        self.session = session
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var folder = directory
+            try folder.setResourceValues(values)
+        } catch {
+            lastError = error.localizedDescription
+        }
         refresh()
+        if let data = try? Data(contentsOf: queueFile), let pending = try? JSONDecoder().decode([Track].self, from: data) {
+            download(pending)
+        }
     }
 
     func refresh() {
-        let items = (try? context.fetch(FetchDescriptor<DownloadedTrack>())) ?? []
-        downloadedIds = Set(items.filter { FileManager.default.fileExists(atPath: fileURL(for: $0).path) }.map(\.id))
-    }
-
-    var tracks: [Track] {
         let descriptor = FetchDescriptor<DownloadedTrack>(sortBy: [SortDescriptor(\.downloadedAt, order: .reverse)])
-        return ((try? context.fetch(descriptor)) ?? []).filter { downloadedIds.contains($0.id) }.map(\.track)
+        do {
+            var bytes: Int64 = 0
+            let saved = try context.fetch(descriptor).compactMap { item -> Track? in
+                let url = directory.appending(path: item.fileName)
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else { return nil }
+                bytes += Int64(size)
+                return item.track
+            }
+            tracks = saved
+            downloadedIds = Set(saved.map(\.id))
+            bytesUsed = bytes
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
-
-    func fileURL(for item: DownloadedTrack) -> URL { Self.directory.appending(path: item.fileName) }
 
     func localURL(for trackId: String) -> URL? {
-        guard downloadedIds.contains(trackId), let item = find(trackId) else { return nil }
-        return fileURL(for: item)
+        guard downloadedIds.contains(trackId), let item = try? find(trackId) else { return nil }
+        let url = directory.appending(path: item.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            refresh()
+            return nil
+        }
+        return url
     }
 
-    private func find(_ trackId: String) -> DownloadedTrack? {
-        try? context.fetch(FetchDescriptor<DownloadedTrack>(predicate: #Predicate { $0.id == trackId })).first
+    private func find(_ trackId: String) throws -> DownloadedTrack? {
+        try context.fetch(FetchDescriptor<DownloadedTrack>(predicate: #Predicate { $0.id == trackId })).first
     }
 
     func isDownloaded(_ track: Track) -> Bool { downloadedIds.contains(track.id) }
+    func isQueued(_ track: Track) -> Bool { queue.contains { $0.id == track.id } }
+    func download(_ track: Track) { download([track]) }
 
-    func download(_ track: Track) {
-        guard !downloadedIds.contains(track.id), !inProgress.contains(track.id) else { return }
-        inProgress.insert(track.id)
-        Task {
-            defer { inProgress.remove(track.id) }
+    func download(_ tracks: [Track]) {
+        var known = downloadedIds.union(queue.map(\.id))
+        let additions = tracks.filter { known.insert($0.id).inserted }
+        failures.removeAll { known.contains($0.id) }
+        queue.append(contentsOf: additions)
+        updateQueue()
+    }
+
+    func cancel(_ track: Track) {
+        if queue.first?.id == track.id { active?.cancel() }
+        queue.removeAll { $0.id == track.id }
+        failures.removeAll { $0.id == track.id }
+        updateQueue()
+    }
+
+    func cancelAll() {
+        active?.cancel()
+        queue.removeAll()
+        updateQueue()
+    }
+
+    // Keep the active track at the front so interrupted transfers restart on launch.
+    private func updateQueue() {
+        do {
+            try JSONEncoder().encode(queue).write(to: queueFile, options: .atomic)
+        } catch {
+            lastError = error.localizedDescription
+        }
+        guard active == nil, let track = queue.first else { return }
+        active = Task {
             do {
-                var request = URLRequest(url: try api.downloadURL(for: track.id))
-                request.timeoutInterval = 300
-                let (temp, response) = try await URLSession.shared.download(for: request)
-                if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
-                    throw APIError.http(http.statusCode, nil)
-                }
-                let ext = response.suggestedFilename.map { ($0 as NSString).pathExtension }.flatMap { $0.isEmpty ? nil : $0 } ?? "m4a"
-                let fileName = "\(track.id).\(ext)"
-                let destination = Self.directory.appending(path: fileName)
-                try? FileManager.default.removeItem(at: destination)
-                try FileManager.default.moveItem(at: temp, to: destination)
-                if let existing = find(track.id) { context.delete(existing) }
-                context.insert(DownloadedTrack(track: track, fileName: fileName))
-                try context.save()
-                downloadedIds.insert(track.id)
+                try Task.checkCancellation()
+                try await saveAudio(track)
             } catch {
-                lastError = "Download failed: \(error.localizedDescription)"
+                if !Task.isCancelled {
+                    failures.append(Failure(track: track, message: error.localizedDescription))
+                }
             }
+            if !Task.isCancelled { queue.removeFirst() }
+            active = nil
+            updateQueue()
         }
     }
 
-    func download(_ tracks: [Track]) { tracks.forEach(download) }
-
-    func remove(_ track: Track) {
-        guard let item = find(track.id) else { return }
-        try? FileManager.default.removeItem(at: fileURL(for: item))
-        context.delete(item)
-        try? context.save()
-        downloadedIds.remove(track.id)
+    private func saveAudio(_ track: Track) async throws {
+        var request = URLRequest(url: try api.downloadURL(for: track.id))
+        request.timeoutInterval = 300
+        let (temp, response) = try await session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try Task.checkCancellation()
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw APIError.http(http.statusCode, nil)
+        }
+        let destination = directory.appending(path: UUID().uuidString + ".m4a")
+        try FileManager.default.moveItem(at: temp, to: destination)
+        do {
+            let asset = AVURLAsset(url: destination)
+            guard try await asset.load(.isPlayable), try await !asset.loadTracks(withMediaType: .audio).isEmpty else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            try Task.checkCancellation()
+            let previous = try find(track.id)
+            let oldName = previous?.fileName
+            if let previous { context.delete(previous) }
+            context.insert(DownloadedTrack(track: track, fileName: destination.lastPathComponent))
+            try context.save()
+            if let oldName { try? FileManager.default.removeItem(at: directory.appending(path: oldName)) }
+            downloadedIds.insert(track.id)
+            tracks.insert(track, at: 0)
+            bytesUsed += Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        } catch {
+            context.rollback()
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
     }
+
+    func remove(_ track: Track) { remove(ids: [track.id]) }
 
     func removeAll() {
-        for item in (try? context.fetch(FetchDescriptor<DownloadedTrack>())) ?? [] {
-            try? FileManager.default.removeItem(at: fileURL(for: item))
-            context.delete(item)
+        cancelAll()
+        failures.removeAll()
+        remove(ids: downloadedIds)
+    }
+
+    private func remove(ids: Set<String>) {
+        defer { refresh() }
+        do {
+            for item in try context.fetch(FetchDescriptor<DownloadedTrack>()) where ids.contains(item.id) {
+                let url = directory.appending(path: item.fileName)
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                context.delete(item)
+            }
+            try context.save()
+        } catch {
+            context.rollback()
+            lastError = error.localizedDescription
         }
-        try? context.save()
-        downloadedIds = []
     }
 }

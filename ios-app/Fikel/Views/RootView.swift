@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
     @State private var showingNowPlaying = false
     @State private var playlistPresenter = AddToPlaylistPresenter.shared
 
@@ -13,6 +14,7 @@ struct RootView: View {
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
             NavigationStack { LibraryView() }
                 .tabItem { Label("Library", systemImage: "square.stack.fill") }
+                .badge(downloads.failures.count)
             NavigationStack { SettingsView() }
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
@@ -24,6 +26,11 @@ struct RootView: View {
                     .padding(.bottom, 54)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .alert("Downloads", isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(downloads.lastError ?? "")
         }
         .animation(.spring(duration: 0.35), value: player.current?.id)
         .sheet(isPresented: $showingNowPlaying) {

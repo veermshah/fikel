@@ -77,21 +77,25 @@ struct NowPlayingView: View {
                     panelButton(.lyrics, icon: "quote.bubble")
                     Spacer()
                     Button {
-                        downloads.isDownloaded(track) ? downloads.remove(track) : downloads.download(track)
+                        if downloads.isQueued(track) { downloads.cancel(track) }
+                        else if downloads.isDownloaded(track) { downloads.remove(track) }
+                        else { downloads.download(track) }
                     } label: {
-                        if downloads.inProgress.contains(track.id) {
-                            ProgressView()
+                        if downloads.isQueued(track) {
+                            Image(systemName: "stop.circle").accessibilityLabel("Cancel download")
                         } else {
                             Image(systemName: downloads.isDownloaded(track) ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                .accessibilityLabel(downloads.isDownloaded(track) ? "Remove download" : "Download")
                         }
                     }
                     Spacer()
                     Button { AddToPlaylistPresenter.shared.track = track } label: { Image(systemName: "text.badge.plus") }
                     Spacer()
-                    Toggle(isOn: Binding(get: { player.autoplay }, set: { player.autoplay = $0 })) {
+                    Toggle(isOn: Binding(get: { player.allowsRadio && player.autoplay }, set: { player.autoplay = $0 })) {
                         Image(systemName: "infinity")
                     }
                     .toggleStyle(.button)
+                    .disabled(!player.allowsRadio)
                     .accessibilityLabel("Autoplay radio")
                     Spacer()
                     panelButton(.queue, icon: "list.bullet")
