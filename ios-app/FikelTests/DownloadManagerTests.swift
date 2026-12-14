@@ -48,6 +48,26 @@ private final class AudioProtocol: URLProtocol {
 
 final class DownloadManagerTests: XCTestCase {
     @MainActor
+    func testUnlikeSurvivesStaleLibraryAndRestart() throws {
+        let container = try ModelContainer(for: DownloadedTrack.self, PendingEvent.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let api = APIClient()
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let downloads = DownloadManager(api: api, context: container.mainContext, directory: directory)
+        let track = Track(id: "testUnlike1", title: "Song", artist: "Artist", liked: true)
+        let event = EventPayload(trackId: track.id, type: "unlike", timestamp: .now, track: track.meta)
+        container.mainContext.insert(PendingEvent(event))
+        try container.mainContext.save()
+        let telemetry = TelemetryService(api: api, context: container.mainContext)
+        let player = PlayerService(api: api, telemetry: telemetry, downloads: downloads)
+        player.updateLibrary([track])
+        XCTAssertFalse(player.isLiked(track))
+        player.updateLibrary([])
+        XCTAssertFalse(player.isLiked(track))
+    }
+
+    @MainActor
     func testOfflineRelaunchPreservesFailedDownloadForRetry() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

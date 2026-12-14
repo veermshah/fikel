@@ -160,7 +160,17 @@ final class APIClient {
     func artist(_ id: String) async throws -> ArtistDetail { try await get("api/browse/artist/\(id)") }
     func remotePlaylist(_ id: String) async throws -> RemotePlaylistDetail { try await get("api/browse/playlist/\(id)") }
 
-    func library() async throws -> [Track] { (try await get("api/library") as TrackList).tracks }
+    func library() async throws -> [Track] {
+        var tracks: [Track] = []
+        while true {
+            let page: TrackList = try await get("api/library", query: [
+                URLQueryItem(name: "offset", value: String(tracks.count)),
+                URLQueryItem(name: "limit", value: "500")
+            ])
+            tracks.append(contentsOf: page.tracks)
+            if page.tracks.count < 500 { return tracks }
+        }
+    }
 
     func setLiked(_ track: Track, liked: Bool) async throws {
         if liked {

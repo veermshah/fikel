@@ -19,6 +19,13 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var filter = ""
 
+    private var visibleLikes: [Track] {
+        var seen = Set<String>()
+        return (player.recentLikes + liked + downloads.tracks).filter {
+            player.isLiked($0) && seen.insert($0.id).inserted
+        }
+    }
+
     private var filteredDownloads: [Track] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return downloads.tracks }
@@ -49,7 +56,7 @@ struct LibraryView: View {
                 ErrorBanner(message: error) { Task { await load() } }
             }
             switch section {
-            case .liked: trackSection(liked, empty: "Songs you like show up here.")
+            case .liked: trackSection(visibleLikes, empty: "Songs you like show up here.")
             case .downloads:
                 DownloadActivity()
                 if !downloads.tracks.isEmpty {
@@ -129,7 +136,14 @@ struct LibraryView: View {
             }
             .listRowSeparator(.hidden)
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track).onTapGesture { player.play(tracks, startAt: index, radio: section != .downloads) }
+                TrackRow(track: track, play: {
+                    player.play(tracks, startAt: index, radio: section != .downloads)
+                })
+                .swipeActions {
+                    if section == .liked {
+                        Button("Unlike", systemImage: "heart.slash", role: .destructive) { player.toggleLike(track) }
+                    }
+                }
             }
         }
     }
@@ -139,7 +153,7 @@ struct LibraryView: View {
             switch section {
             case .liked:
                 liked = try await api.library()
-                player.likedIds.formUnion(liked.map(\.id))
+                player.updateLibrary(liked)
             case .playlists: playlists = try await api.playlists()
             case .downloads: downloads.refresh()
             }

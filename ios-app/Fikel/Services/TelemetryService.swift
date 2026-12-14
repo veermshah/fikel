@@ -15,22 +15,19 @@ final class TelemetryService {
 
     func record(_ type: String, track: Track, position: Double? = nil, duration: Double? = nil) {
         let payload = EventPayload(trackId: track.id, type: type, position: position, duration: duration, timestamp: .now, track: track.meta)
-        if pendingCount == 0 && !flushing {
-            Task {
-                do {
-                    try await api.sendEvents([payload])
-                } catch {
-                    if Self.isRetryable(error) { enqueue(payload) }
-                }
-            }
-        } else {
-            // keep server-side order: older offline events must arrive first
-            enqueue(payload)
-            Task { await flushPending() }
-        }
+        // Persist before dispatch so a fast second tap cannot overtake the first.
+        enqueue(payload)
+        Task { await flushPending() }
     }
 
-    private var pendingCount: Int { (try? context.fetchCount(FetchDescriptor<PendingEvent>())) ?? 0 }
+    var pendingLikes: [String: Bool] {
+        let descriptor = FetchDescriptor<PendingEvent>(sortBy: [SortDescriptor(\.timestamp)])
+        var likes: [String: Bool] = [:]
+        for event in (try? context.fetch(descriptor)) ?? [] where event.type == "like" || event.type == "unlike" {
+            likes[event.trackId] = event.type == "like"
+        }
+        return likes
+    }
 
     /// Network failures, auth problems and server errors are worth retrying; other 4xx responses are not.
     private static func isRetryable(_ error: Error) -> Bool {

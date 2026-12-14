@@ -25,7 +25,9 @@ final class PlayerService {
     }
 
     var lastError: String?
-    var likedIds: Set<String> = []
+    private var libraryIDs: Set<String>?
+    private var likeChanges: [String: Bool]
+    private(set) var recentLikes: [Track] = []
 
     private let api: APIClient
     private let telemetry: TelemetryService
@@ -45,6 +47,7 @@ final class PlayerService {
     init(api: APIClient, telemetry: TelemetryService, downloads: DownloadManager) {
         self.api = api
         self.telemetry = telemetry
+        likeChanges = telemetry.pendingLikes
         self.downloads = downloads
         player.automaticallyWaitsToMinimizeStalling = true
         configureAudioSession()
@@ -138,12 +141,24 @@ final class PlayerService {
         updateNowPlaying()
     }
 
-    func isLiked(_ track: Track) -> Bool { likedIds.contains(track.id) || (track.liked ?? false) && !unlikedIds.contains(track.id) }
-    private var unlikedIds: Set<String> = []
+    func updateLibrary(_ tracks: [Track]) {
+        libraryIDs = Set(tracks.map(\.id))
+        let pending = telemetry.pendingLikes
+        likeChanges = likeChanges.filter { id, value in
+            pending[id] != nil || libraryIDs?.contains(id) != value
+        }
+        recentLikes.removeAll { libraryIDs?.contains($0.id) == true }
+    }
+
+    func isLiked(_ track: Track) -> Bool {
+        likeChanges[track.id] ?? libraryIDs?.contains(track.id) ?? track.liked ?? false
+    }
 
     func toggleLike(_ track: Track) {
         let liked = !isLiked(track)
-        if liked { likedIds.insert(track.id); unlikedIds.remove(track.id) } else { likedIds.remove(track.id); unlikedIds.insert(track.id) }
+        likeChanges[track.id] = liked
+        recentLikes.removeAll { $0.id == track.id }
+        if liked { recentLikes.insert(track, at: 0) }
         telemetry.record(liked ? "like" : "unlike", track: track)
         MPRemoteCommandCenter.shared().likeCommand.isActive = liked
     }

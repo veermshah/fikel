@@ -270,3 +270,9 @@ def test_prepare_only_warms_known_tracks_once(client, monkeypatch, tmp_path):
     response = client.get(f'/api/stream/{TRACK}', headers={'Range': 'bytes=0-1'})
     assert response.status_code == 206
     assert response.content == b'ab'
+
+
+def test_rapid_like_then_unlike_removes_library_item(client):
+    events = [{"track_id": TRACK, "type": action} for action in ("like", "unlike", "like", "unlike")]
+    client.post("/api/events", json={"events": events}).raise_for_status()
+    assert client.get("/api/library").json()["tracks"] == []

@@ -79,9 +79,12 @@ struct HomeView: View {
     static func picks(from mixes: [Mix]) -> [Track] {
         var seen = Set<String>()
         var tracks: [Track] = []
-        for index in 0..<(mixes.map { $0.tracks.count }.max() ?? 0) {
-            for mix in mixes where mix.tracks.indices.contains(index) {
-                let track = mix.tracks[index]
+        let shelves = mixes.map { mix in
+            mix.tracks.filter { $0.cached == true } + mix.tracks.filter { $0.cached != true }
+        }
+        for index in 0..<(shelves.map { $0.count }.max() ?? 0) {
+            for shelf in shelves where shelf.indices.contains(index) {
+                let track = shelf[index]
                 if seen.insert(track.id).inserted { tracks.append(track) }
                 if tracks.count == 20 { return tracks }
             }
