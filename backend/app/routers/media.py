@@ -1,14 +1,16 @@
+import asyncio
 import logging
 import time
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app.db import get_session
 from app.models import Track
+from app.ratelimit import jitter
 from app.routers.common import check_video_id, require_track
 from app.services import lyrics, ytdlp
 from app.services.analysis import ensure_cached
@@ -75,15 +77,36 @@ async def stream(video_id: str, request: Request):
     )
 
 
+# Analysis can be minutes behind during an import. Bound speculative work
+# separately and share the download lock with actual play requests.
+_preparing: set[str] = set()
+_prepare_slots = asyncio.Semaphore(2)
+
+
+async def _prepare_audio(video_id: str):
+    try:
+        async with _prepare_slots:
+            await jitter()
+            if ytdlp.cached_audio_path(video_id) is None:
+                await ensure_cached(video_id)
+    except Exception:
+        log.warning("Could not prepare %s", video_id)
+    finally:
+        _preparing.discard(video_id)
+
+
 @router.post("/prepare/{video_id}", status_code=202)
 async def prepare(video_id: str, session: AsyncSession = Depends(get_session)):
     """Warm a visible catalog pick without transferring audio to the phone."""
     check_video_id(video_id)
     if await session.get(Track, video_id) is None:
         raise HTTPException(status_code=404, detail="Unknown catalog track")
-    if state.worker and state.worker.queue.qsize() < 8 and not ytdlp.cached_audio_path(video_id):
-        state.worker.enqueue(video_id)
-    return {"id": video_id}
+    if video_id in _preparing or ytdlp.cached_audio_path(video_id) or ytdlp.download_in_progress(video_id):
+        return {"id": video_id}
+    if len(_preparing) >= 4:
+        raise HTTPException(status_code=429, detail="Preparation queue full")
+    _preparing.add(video_id)
+    return JSONResponse({"id": video_id}, status_code=202, background=BackgroundTask(_prepare_audio, video_id))
 
 
 @router.get("/download/{video_id}")

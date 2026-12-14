@@ -43,6 +43,7 @@ struct TrackRow: View {
             if showMenu {
                 TrackMenu(track: track) {
                     Image(systemName: "ellipsis")
+                        .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }

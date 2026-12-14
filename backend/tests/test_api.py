@@ -243,3 +243,30 @@ def test_import_takeout(client):
     assert response.status_code == 202
     assert response.json()["total"] == 1
     assert client.post("/api/import/youtube").status_code == 400
+
+
+def test_prepare_only_warms_known_tracks_once(client, monkeypatch, tmp_path):
+    from app.routers import media
+
+    warmed = []
+    path = tmp_path / 'pick.m4a'
+
+    async def cache(video_id):
+        warmed.append(video_id)
+        path.write_bytes(b'abcdef')
+        return path
+
+    async def no_delay():
+        pass
+
+    monkeypatch.setattr(media, 'jitter', no_delay)
+    monkeypatch.setattr(media, 'ensure_cached', cache)
+    monkeypatch.setattr(media.ytdlp, 'cached_audio_path', lambda key: path if key in warmed else None)
+    assert client.post(f'/api/prepare/{TRACK}').status_code == 404
+    client.post('/api/events', json={'track_id': TRACK, 'type': 'like'}).raise_for_status()
+    for _ in range(2):
+        assert client.post(f'/api/prepare/{TRACK}').status_code == 202
+    assert warmed == [TRACK]
+    response = client.get(f'/api/stream/{TRACK}', headers={'Range': 'bytes=0-1'})
+    assert response.status_code == 206
+    assert response.content == b'ab'

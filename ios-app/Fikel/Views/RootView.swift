@@ -27,10 +27,8 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if #available(iOS 26, *) {
-                tabs.tabViewBottomAccessory {
-                    if player.current != nil { miniPlayer }
-                }
+            if #available(iOS 26.1, *) {
+                tabs.tabViewBottomAccessory(isEnabled: player.current != nil) { miniPlayer }
             } else {
                 tabs.safeAreaInset(edge: .bottom, spacing: 0) {
                     if player.current != nil {
