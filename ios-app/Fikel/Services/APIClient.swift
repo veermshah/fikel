@@ -65,6 +65,11 @@ final class APIClient {
         return url
     }
 
+    func prepare(_ id: String) async throws {
+        let request = try request("api/prepare/\(id)", method: "POST")
+        _ = try await session.data(for: request)
+    }
+
     func streamURL(for trackId: String) throws -> URL { try url("api/stream/\(trackId)", includeToken: true) }
     func downloadURL(for trackId: String) throws -> URL { try url("api/download/\(trackId)", includeToken: true) }
 

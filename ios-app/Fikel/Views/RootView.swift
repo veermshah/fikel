@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 struct RootView: View {
@@ -6,7 +7,11 @@ struct RootView: View {
     @State private var showingNowPlaying = false
     @State private var playlistPresenter = AddToPlaylistPresenter.shared
 
-    var body: some View {
+    private var miniPlayer: some View {
+        MiniPlayerView { showingNowPlaying = true }
+    }
+
+    private var tabs: some View {
         TabView {
             NavigationStack { HomeView() }
                 .tabItem { Label("Home", systemImage: "house.fill") }
@@ -18,13 +23,23 @@ struct RootView: View {
             NavigationStack { SettingsView() }
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if player.current != nil {
-                MiniPlayerView()
-                    .onTapGesture { showingNowPlaying = true }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 54)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    var body: some View {
+        Group {
+            if #available(iOS 26, *) {
+                tabs.tabViewBottomAccessory {
+                    if player.current != nil { miniPlayer }
+                }
+            } else {
+                tabs.safeAreaInset(edge: .bottom, spacing: 0) {
+                    if player.current != nil {
+                        miniPlayer
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 54)
+                    }
+                }
             }
         }
         .alert("Downloads", isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
@@ -36,36 +51,57 @@ struct RootView: View {
         .sheet(isPresented: $showingNowPlaying) {
             NowPlayingView().presentationDragIndicator(.visible)
         }
-        .sheet(item: $playlistPresenter.track) { track in
+        .sheet(item: Binding(get: { showingNowPlaying ? nil : playlistPresenter.track }, set: { playlistPresenter.track = $0 })) { track in
             AddToPlaylistView(track: track).presentationDetents([.medium, .large])
         }
     }
 }
 
+struct AudioRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .white
+        picker.activeTintColor = UIColor(Theme.accent)
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
 struct MiniPlayerView: View {
     @Environment(PlayerService.self) private var player
+    let expand: () -> Void
 
     var body: some View {
         if let track = player.current {
-            HStack(spacing: 12) {
-                ArtworkView(url: track.artworkURL, size: 44, cornerRadius: 6, placeholderKey: track.id)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 0) {
+                Button(action: expand) {
+                    HStack(spacing: 10) {
+                        ArtworkView(url: track.artworkURL, size: 38, cornerRadius: 5, placeholderKey: track.id)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Spacer()
-                Button { player.toggleLike(track) } label: {
-                    Image(systemName: player.isLiked(track) ? "heart.fill" : "heart")
-                        .foregroundStyle(player.isLiked(track) ? Theme.accent : .primary)
-                }
+                AudioRoutePicker().frame(width: 44, height: 44)
                 Button { player.togglePlayPause() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
+                    Group {
+                        if player.isBuffering { ProgressView() }
+                        else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3) }
+                    }
+                    .frame(width: 44, height: 44)
                 }
-                Button { player.next() } label: { Image(systemName: "forward.fill") }
+                .accessibilityLabel(player.isPlaying || player.isBuffering ? "Pause" : "Play")
+                Button { player.next() } label: { Image(systemName: "forward.fill").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Next song")
             }
             .buttonStyle(.plain)
-            .padding(10)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
             .overlay(alignment: .bottom) {
                 GeometryReader { proxy in
                     Capsule().fill(Theme.accent)
@@ -74,7 +110,6 @@ struct MiniPlayerView: View {
                 .frame(height: 2)
                 .padding(.horizontal, 12)
             }
-            .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
         }
     }
 }

@@ -41,8 +41,8 @@ struct SearchView: View {
         if let results = model.results {
             if !results.songs.isEmpty {
                 Section("Songs") {
-                    ForEach(Array(results.songs.enumerated()), id: \.element.id) { index, track in
-                        TrackRow(track: track).onTapGesture { player.play(results.songs, startAt: index) }
+                    ForEach(results.songs) { track in
+                        TrackRow(track: track, play: { player.startRadio(from: track) })
                     }
                 }
             }

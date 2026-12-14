@@ -3,7 +3,8 @@ import SwiftUI
 struct NowPlayingView: View {
     enum Panel { case artwork, lyrics, queue }
 
-    @Environment(APIClient.self) private var api
+    @Environment(\.dismiss) private var dismiss
+    @State private var playlistPresenter = AddToPlaylistPresenter.shared
     @Environment(PlayerService.self) private var player
     @Environment(DownloadManager.self) private var downloads
     @State private var panel: Panel = .artwork
@@ -11,17 +12,30 @@ struct NowPlayingView: View {
 
     var body: some View {
         if let track = player.current {
-            VStack(spacing: 20) {
+            VStack(spacing: 12) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.down").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Minimize player")
+                    Spacer()
+                    AudioRoutePicker().frame(width: 44, height: 44)
+                    TrackMenu(track: track) {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                }
+                .font(.title3)
+
                 Group {
                     switch panel {
                     case .artwork:
-                        ArtworkView(url: track.artworkURL, cornerRadius: 18, placeholderKey: track.id)
+                        ArtworkView(url: track.artworkURL, cornerRadius: 8, placeholderKey: track.id)
                             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
                             .scaleEffect(player.isPlaying ? 1 : 0.9)
                             .animation(.spring(duration: 0.4), value: player.isPlaying)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 2)
                             .frame(maxHeight: .infinity)
-                    case .lyrics: LyricsView(track: track)
+                    case .lyrics: LyricsView(track: track).id(track.id)
                     case .queue: QueueView()
                     }
                 }
@@ -32,11 +46,12 @@ struct NowPlayingView: View {
                         Text(track.title).font(.title2.bold()).lineLimit(1)
                         Text(track.artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Button { player.toggleLike(track) } label: {
                         Image(systemName: player.isLiked(track) ? "heart.fill" : "heart").font(.title2)
                             .foregroundStyle(player.isLiked(track) ? Theme.accent : .primary)
                             .symbolEffect(.bounce, value: player.isLiked(track))
+                            .frame(width: 44, height: 44)
                     }
                 }
 
@@ -65,7 +80,7 @@ struct NowPlayingView: View {
                     Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }
                     Spacer()
                     Button { player.togglePlayPause() } label: {
-                        Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
+                        Image(systemName: player.isPlaying || player.isBuffering ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
                             .contentTransition(.symbolEffect(.replace))
                     }
                     Spacer()
@@ -74,8 +89,9 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 30)
 
                 HStack {
-                    panelButton(.lyrics, icon: "quote.bubble")
-                    Spacer()
+                    panelButton(.queue, title: "Up next", icon: "list.bullet")
+                    panelButton(.lyrics, title: "Lyrics", icon: "quote.bubble")
+                    Spacer(minLength: 0)
                     Button {
                         if downloads.isQueued(track) { downloads.cancel(track) }
                         else if downloads.isDownloaded(track) { downloads.remove(track) }
@@ -88,23 +104,25 @@ struct NowPlayingView: View {
                                 .accessibilityLabel(downloads.isDownloaded(track) ? "Remove download" : "Download")
                         }
                     }
-                    Spacer()
-                    Button { AddToPlaylistPresenter.shared.track = track } label: { Image(systemName: "text.badge.plus") }
-                    Spacer()
-                    Toggle(isOn: Binding(get: { player.allowsRadio && player.autoplay }, set: { player.autoplay = $0 })) {
+                    .frame(width: 44, height: 44)
+                    Button { player.autoplay.toggle() } label: {
                         Image(systemName: "infinity")
+                            .foregroundStyle(player.allowsRadio && player.autoplay ? Theme.accent : .secondary)
+                            .frame(width: 44, height: 44)
                     }
-                    .toggleStyle(.button)
                     .disabled(!player.allowsRadio)
                     .accessibilityLabel("Autoplay radio")
-                    Spacer()
-                    panelButton(.queue, icon: "list.bullet")
+                    .accessibilityValue(player.allowsRadio && player.autoplay ? "On" : "Off")
                 }
                 .font(.title3)
-                .padding(.horizontal, 8)
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
             .buttonStyle(.plain)
+            .onChange(of: track.id) { scrubbing = nil }
+            .sheet(item: $playlistPresenter.track) { track in
+                AddToPlaylistView(track: track).presentationDetents([.medium, .large])
+            }
             .background {
                 ZStack {
                     ArtworkView(url: track.artworkURL, cornerRadius: 0, placeholderKey: track.id)
@@ -120,11 +138,17 @@ struct NowPlayingView: View {
         }
     }
 
-    private func panelButton(_ target: Panel, icon: String) -> some View {
+    private func panelButton(_ target: Panel, title: String, icon: String) -> some View {
         Button {
             withAnimation(.spring(duration: 0.3)) { panel = panel == target ? .artwork : target }
         } label: {
-            Image(systemName: icon).foregroundStyle(panel == target ? Theme.accent : .primary)
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(panel == target ? Color.black : .white)
+            .background(.white.opacity(panel == target ? 1 : 0.1), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }
@@ -155,7 +179,7 @@ struct LyricsView: View {
                         .padding(.vertical, 120)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .onChange(of: active) { _, value in
+                    .onChange(of: active, initial: true) { _, value in
                         withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(value, anchor: .center) }
                     }
                     .animation(.easeInOut(duration: 0.25), value: active)
@@ -187,23 +211,31 @@ struct QueueView: View {
     @Environment(PlayerService.self) private var player
 
     var body: some View {
-        List {
-            Section("Up next") {
-                ForEach(player.upcoming) { track in
-                    TrackRow(track: track)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Up next").font(.title2.bold())
+                if player.generatingQueue { ProgressView().controlSize(.small) }
+                Spacer()
+                if !player.upcoming.isEmpty { EditButton() }
+            }
+            .frame(minHeight: 44)
+            List {
+                ForEach(Array(player.upcoming.enumerated()), id: \.offset) { index, track in
+                    TrackRow(track: track, play: { player.playUpcoming(at: index) }, showMenu: false)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 .onDelete { player.removeFromQueue(at: $0) }
                 .onMove { player.moveInQueue(from: $0, to: $1) }
             }
-            if player.autoplay {
-                Section {
-                    Label("Autoplay keeps adding radio picks when the queue runs low", systemImage: "infinity")
-                        .font(.footnote).foregroundStyle(.secondary)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .overlay {
+                if player.upcoming.isEmpty && !player.generatingQueue {
+                    Text("Queue is empty").foregroundStyle(.secondary)
                 }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(.active))
     }
 }

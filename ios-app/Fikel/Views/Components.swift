@@ -29,8 +29,29 @@ struct TrackRow: View {
     let track: Track
     var showArtwork = true
     var subtitle: String? = nil
+    var play: (() -> Void)?
+    var showMenu = true
 
     var body: some View {
+        HStack(spacing: 12) {
+            if let play {
+                Button(action: play) { details }
+                    .buttonStyle(.plain)
+            } else {
+                details
+            }
+            if showMenu {
+                TrackMenu(track: track) {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .contextMenu { TrackMenuItems(track: track) }
+    }
+
+    private var details: some View {
         HStack(spacing: 12) {
             if showArtwork {
                 ArtworkView(url: track.artworkURL, size: 48, cornerRadius: 6, placeholderKey: track.id)
@@ -50,15 +71,11 @@ struct TrackRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if let duration = track.duration {
+            if play == nil, let duration = track.duration {
                 Text(duration.mmss).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            TrackMenu(track: track) {
-                Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 32).contentShape(Rectangle())
             }
         }
         .contentShape(Rectangle())
-        .contextMenu { TrackMenuItems(track: track) }
     }
 }
 
