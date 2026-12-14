@@ -183,6 +183,7 @@ struct NowPlayingView: View {
 struct LyricsView: View {
     @Environment(APIClient.self) private var api
     @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
     let track: Track
     @State private var lyrics: LyricsResponse?
     @State private var failed = false
@@ -222,9 +223,16 @@ struct LyricsView: View {
             }
         }
         .task(id: track.id) {
-            lyrics = nil
             failed = false
-            do { lyrics = try await api.lyrics(for: track.id) } catch { failed = true }
+            lyrics = downloads.savedLyrics(for: track.id)
+            guard lyrics == nil else { return }
+            do {
+                let fetched = try await api.lyrics(for: track.id)
+                lyrics = fetched
+                downloads.storeLyrics(fetched, for: track.id)
+            } catch {
+                failed = true
+            }
         }
     }
 

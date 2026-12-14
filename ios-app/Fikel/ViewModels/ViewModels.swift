@@ -34,6 +34,8 @@ final class HomeViewModel {
         do {
             home = try await api.home(exploration: exploration, refresh: refresh)
             error = nil
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
             self.error = error.localizedDescription
         }

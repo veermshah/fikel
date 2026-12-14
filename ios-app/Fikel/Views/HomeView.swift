@@ -54,6 +54,11 @@ struct HomeView: View {
 
                 if showDownloads || (model.home == nil && model.error != nil && !downloads.tracks.isEmpty) {
                     VStack(spacing: 12) {
+                        if !showDownloads, let error = model.error {
+                            ErrorBanner(message: "Can’t reach your Fikel server, so Home is showing downloads. \(error)") {
+                                Task { await reload() }
+                            }
+                        }
                         HStack {
                             Text("On this iPhone").font(.title.bold())
                             Spacer()
