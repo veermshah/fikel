@@ -5,6 +5,14 @@ import SwiftData
 @MainActor
 @Observable
 final class DownloadManager {
+    func matching(_ filter: String) -> [Track] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return tracks }
+        return tracks.filter { track in
+            [track.title, track.artist, track.album ?? ""].contains { $0.localizedStandardContains(query) }
+        }
+    }
+
     private struct Snapshot: Codable {
         let pending: [Track]
         let failures: [Failure]

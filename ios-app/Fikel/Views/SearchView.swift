@@ -3,6 +3,7 @@ import SwiftUI
 struct SearchView: View {
     @Environment(APIClient.self) private var api
     @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
     @State private var model = SearchViewModel()
 
     var body: some View {
@@ -19,10 +20,17 @@ struct SearchView: View {
             }
             .listRowBackground(Color.clear)
 
-            if let error = model.error {
+            if let error = model.error, model.mode != .downloads {
                 Text(error).foregroundStyle(.red)
             }
             switch model.mode {
+            case .downloads:
+                let matches = downloads.matching(model.query)
+                if matches.isEmpty {
+                    ContentUnavailableView("No matching downloads", systemImage: "arrow.down.circle")
+                } else {
+                    LocalSongs(tracks: matches)
+                }
             case .standard: standardResults
             case .vibe: vibeResults
             }

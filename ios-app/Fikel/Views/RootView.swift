@@ -2,6 +2,7 @@ import AVKit
 import SwiftUI
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(PlayerService.self) private var player
     @Environment(DownloadManager.self) private var downloads
     @State private var showingNowPlaying = false
@@ -39,6 +40,9 @@ struct RootView: View {
                     }
                 }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { player.updateActivity() }
         }
         .alert("Downloads", isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
             Button("OK", role: .cancel) {}

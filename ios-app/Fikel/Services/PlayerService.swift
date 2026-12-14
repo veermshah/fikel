@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import MediaPlayer
 import Observation
@@ -41,6 +42,8 @@ final class PlayerService {
     private var radioTask: Task<Void, Never>?
     private(set) var generatingQueue = false
     var allowsRadio: Bool { radioSeed != nil }
+    private var activity: Activity<PlaybackAttributes>?
+    private var activityUpdate: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
 
@@ -50,6 +53,9 @@ final class PlayerService {
         likeChanges = telemetry.pendingLikes
         self.downloads = downloads
         player.automaticallyWaitsToMinimizeStalling = true
+        for previous in Activity<PlaybackAttributes>.activities {
+            Task { await previous.end(nil, dismissalPolicy: .immediate) }
+        }
         configureAudioSession()
         configureRemoteCommands()
         observePlayer()
@@ -192,6 +198,7 @@ final class PlayerService {
     }
 
     private func syncLookahead() {
+        defer { if activity != nil { updateActivity() } }
         let items = player.items()
         if upcoming.count < 3 { Task { await extendRadio() } }
         if items.count == 2, itemTracks[ObjectIdentifier(items[1])] == upcoming.first { return }
@@ -247,6 +254,7 @@ final class PlayerService {
         if upcoming.isEmpty {
             current = nil
             isPlaying = false
+            updateActivity()
             guard allowsRadio else {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
                 return
@@ -412,7 +420,30 @@ final class PlayerService {
         }
     }
 
+    func updateActivity() {
+        activityUpdate?.cancel()
+        guard let current else {
+            if let activity { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
+            activity = nil
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackAttributes.ContentState(
+            title: String(current.title.prefix(120)), artist: String(current.artist.prefix(100)),
+            next: upcoming.first.map { String($0.title.prefix(120)) },
+            started: Date.now.addingTimeInterval(-position), duration: duration,
+            elapsed: position, playing: isPlaying, buffering: isBuffering
+        )
+        let content = ActivityContent(state: state, staleDate: isPlaying && duration > 0 ? state.end : nil)
+        if let activity, activity.activityState == .active || activity.activityState == .stale {
+            activityUpdate = Task { await activity.update(content) }
+        } else if UIApplication.shared.applicationState == .active {
+            activity = try? Activity.request(attributes: PlaybackAttributes(), content: content)
+        }
+    }
+
     private func updateNowPlaying() {
+        updateActivity()
         guard let current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

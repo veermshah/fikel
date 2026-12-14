@@ -207,3 +207,14 @@ struct ErrorBanner: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+struct LocalSongs: View {
+    @Environment(PlayerService.self) private var player
+    let tracks: [Track]
+
+    var body: some View {
+        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            TrackRow(track: track, play: { player.play(tracks, startAt: index, radio: false) })
+        }
+    }
+}

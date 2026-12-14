@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(APIClient.self) private var api
     @Environment(PlayerService.self) private var player
     @Environment(DownloadManager.self) private var downloads
+    @AppStorage("showDownloads") private var showDownloads = false
     @State private var model = HomeViewModel()
     @State private var recentPlaylists: [PlaylistSummary] = []
     @State private var showingImport = false
@@ -13,9 +14,20 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 28) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        if !downloads.tracks.isEmpty || showDownloads {
+                            Button { showDownloads.toggle() } label: {
+                                Label("Downloads", systemImage: "arrow.down.circle.fill")
+                                    .font(.subheadline.bold()).padding(10)
+                                    .foregroundStyle(showDownloads ? Color.black : .white)
+                                    .background(.white.opacity(showDownloads ? 1 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
                         ForEach(ExplorationLevel.allCases) { level in
-                            let selected = ExplorationLevel.nearest(player.exploration) == level
-                            Button { player.exploration = level.rawValue } label: {
+                            let selected = !showDownloads && ExplorationLevel.nearest(player.exploration) == level
+                            Button {
+                                showDownloads = false
+                                player.exploration = level.rawValue
+                            } label: {
                                 Text(level.label).font(.subheadline.weight(.medium))
                                     .padding(.horizontal, 16).padding(.vertical, 10)
                                     .foregroundStyle(selected ? Color.black : .white)
@@ -27,7 +39,21 @@ struct HomeView: View {
                     .padding(.horizontal)
                 }
 
-                if let home = model.home {
+                if showDownloads || (model.home == nil && !downloads.tracks.isEmpty) {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("On this iPhone").font(.title.bold())
+                            Spacer()
+                            Button("Shuffle") { player.play(downloads.tracks.shuffled(), radio: false) }
+                                .disabled(downloads.tracks.isEmpty)
+                        }
+                        if downloads.tracks.isEmpty {
+                            Text("Download songs from the song menu to play them offline.").foregroundStyle(.secondary)
+                        }
+                        LazyVStack(spacing: 12) { LocalSongs(tracks: downloads.tracks) }
+                    }
+                    .padding(.horizontal)
+                } else if let home = model.home {
                     let picks = HomeView.picks(from: home.mixes)
                     if !picks.isEmpty { quickPicks(picks) }
                     if home.needsImport { ImportCallout { showingImport = true } }
@@ -63,11 +89,12 @@ struct HomeView: View {
             }
         }
         .refreshable { await reload(refresh: true) }
-        .task(id: player.exploration) { await reload() }
+        .task(id: showDownloads ? nil : player.exploration) { await reload() }
         .sheet(isPresented: $showingImport, onDismiss: { Task { await reload(refresh: true) } }) { ImportView() }
     }
 
     private func reload(refresh: Bool = false) async {
+        guard !showDownloads else { return }
         async let loadHome: Void = model.load(api: api, exploration: player.exploration, refresh: refresh)
         if let playlists = try? await api.playlists(), !Task.isCancelled {
             recentPlaylists = Array(playlists.prefix(3))

@@ -26,13 +26,7 @@ struct LibraryView: View {
         }
     }
 
-    private var filteredDownloads: [Track] {
-        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return downloads.tracks }
-        return downloads.tracks.filter { track in
-            [track.title, track.artist, track.album ?? ""].contains { $0.localizedStandardContains(query) }
-        }
-    }
+    private var filteredDownloads: [Track] { downloads.matching(filter) }
 
     var body: some View {
         List {
