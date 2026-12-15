@@ -128,12 +128,14 @@ struct NowPlayingView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .buttonStyle(.plain)
+            .contentShape(Rectangle())
             .simultaneousGesture(
-                DragGesture(minimumDistance: 24).onEnded { value in
+                // Lyrics and the queue scroll vertically, so swipes only switch panels from the artwork.
+                DragGesture(minimumDistance: 20).onEnded { value in
                     let dy = value.translation.height
-                    if panel == .artwork, dy < -70, abs(dy) > abs(value.translation.width) * 1.5 {
-                        withAnimation(.spring(duration: 0.3)) { panel = .queue }
-                    }
+                    guard panel == .artwork, abs(dy) > abs(value.translation.width) * 1.3 else { return }
+                    if dy < -50 { withAnimation(.spring(duration: 0.3)) { panel = .queue } }
+                    else if dy > 90 { dismiss() }
                 }
             )
             .onChange(of: track.id) { scrubbing = nil }

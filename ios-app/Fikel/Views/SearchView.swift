@@ -149,46 +149,163 @@ struct ArtistDetailView: View {
     let name: String
     @State private var artist: ArtistDetail?
     @State private var error: String?
+    @State private var showFullBio = false
 
     var body: some View {
-        List {
+        ScrollView {
             if let artist {
-                Section {
-                    VStack(spacing: 12) {
-                        ArtworkView(url: artist.thumbnail.flatMap(URL.init(string:)), size: 180, cornerRadius: 90, placeholderKey: name)
-                        Text(artist.name ?? name).font(.largeTitle.bold())
-                        if let first = artist.songs.first {
-                            Button { player.startRadio(from: first) } label: { Label("Artist Radio", systemImage: "dot.radiowaves.left.and.right") }
-                                .buttonStyle(.borderedProminent)
-                                .buttonBorderShape(.capsule)
-                                .foregroundStyle(.black)
+                VStack(alignment: .leading, spacing: 28) {
+                    header(artist)
+                    if !artist.songs.isEmpty { topSongs(artist) }
+                    albumShelf("Albums", artist.albums)
+                    albumShelf("Singles & EPs", artist.singles ?? [])
+                    relatedShelf(artist.related ?? [])
+                    if let bio = artist.description, !bio.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("About").font(.title2.bold())
+                            Text(bio)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.7))
+                                .lineLimit(showFullBio ? nil : 4)
+                                .onTapGesture { withAnimation { showFullBio.toggle() } }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                }
-                Section("Top songs") {
-                    ForEach(Array(artist.songs.enumerated()), id: \.element.id) { index, track in
-                        TrackRow(track: track).onTapGesture { player.play(artist.songs, startAt: index) }
+                        .padding(.horizontal, 16)
                     }
                 }
-                if !artist.albums.isEmpty {
-                    Section("Albums") {
-                        ForEach(artist.albums.filter { $0.id != nil }, id: \.id) { album in
-                            NavigationLink(album.title ?? "Album") { AlbumDetailView(id: album.id!) }
-                        }
-                    }
-                }
+                .padding(.bottom, 24)
             } else if let error {
-                ErrorBanner(message: error)
+                ErrorBanner(message: error).padding(.top, 120)
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
             }
         }
-        .listStyle(.plain)
+        .background(Theme.background)
+        .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .task {
             do { artist = try await api.artist(id) } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func header(_ artist: ArtistDetail) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Color.clear
+                .frame(height: 380)
+                .overlay {
+                    AsyncImage(url: artist.thumbnail.flatMap(URL.init(string:))) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { Theme.gradient(for: name) }
+                    }
+                }
+                .clipped()
+                .overlay {
+                    LinearGradient(colors: [.black.opacity(0.35), .clear, .black.opacity(0.6), .black], startPoint: .top, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(artist.name ?? name)
+                            .font(.system(size: 44, weight: .black))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                        if let subscribers = artist.subscribers {
+                            Text("\(subscribers) subscribers").font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            HStack(spacing: 10) {
+                Button { player.play(artist.songs.shuffled()) } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 20)
+                        .frame(height: 40)
+                        .background(.white, in: Capsule())
+                }
+                if let first = artist.songs.first {
+                    Button { player.startRadio(from: first) } label: {
+                        Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 20)
+                            .frame(height: 40)
+                            .overlay(Capsule().stroke(.white.opacity(0.35)))
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(artist.songs.isEmpty)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func topSongs(_ artist: ArtistDetail) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Top songs").font(.title2.bold())
+                Spacer()
+                if let playlist = artist.songsPlaylistId {
+                    NavigationLink {
+                        RemotePlaylistView(id: playlist, title: "\(artist.name ?? name) · Songs")
+                    } label: {
+                        Text("Show all").font(.footnote.bold())
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .overlay(Capsule().stroke(.white.opacity(0.35)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ForEach(Array(artist.songs.enumerated()), id: \.element.id) { index, track in
+                TrackRow(track: track, subtitle: track.album ?? track.artist, play: { player.play(artist.songs, startAt: index) })
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private func albumShelf(_ title: String, _ albums: [AlbumSummary]) -> some View {
+        let items = albums.filter { $0.id != nil }
+        if !items.isEmpty {
+            shelf(title) {
+                ForEach(items, id: \.id) { album in
+                    NavigationLink { AlbumDetailView(id: album.id!) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ArtworkView(url: album.thumbnail.flatMap(URL.init(string:)), size: 150, cornerRadius: 6, placeholderKey: album.id!)
+                            Text(album.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(album.year ?? "").font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        }
+                        .frame(width: 150, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func relatedShelf(_ artists: [ArtistSummary]) -> some View {
+        let items = artists.filter { $0.id != nil }
+        if !items.isEmpty {
+            shelf("Fans might also like") {
+                ForEach(items, id: \.id) { related in
+                    NavigationLink { ArtistDetailView(id: related.id!, name: related.name ?? "") } label: {
+                        VStack(spacing: 8) {
+                            ArtworkView(url: related.thumbnail.flatMap(URL.init(string:)), size: 130, cornerRadius: 65, placeholderKey: related.id!)
+                            Text(related.name ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
+                        .frame(width: 130)
+                    }
+                }
+            }
+        }
+    }
+
+    private func shelf<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold()).padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) { content() }
+                    .padding(.horizontal, 16)
+            }
+            .buttonStyle(.plain)
         }
     }
 }

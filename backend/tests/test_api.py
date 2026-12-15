@@ -141,6 +141,34 @@ async def _async(value):
     return value
 
 
+def test_artist_page_includes_singles_related_artists_and_details(client, monkeypatch):
+    from app.services import ytmusic
+
+    page = {
+        "name": "Artist",
+        "description": "Bio",
+        "subscribers": "1.2M",
+        "thumbnails": [{"url": "https://img/a.jpg", "width": 900}],
+        "songs": {"browseId": "VLsongs", "results": [{"videoId": TRACK, "title": "Song", "artists": [{"name": "Artist"}]}]},
+        "albums": {"results": [{"browseId": "MPalbum", "title": "Album", "year": "2024"}, {"title": "No id"}]},
+        "singles": {"results": [{"browseId": "MPsingle", "title": "Single", "year": "2025"}]},
+        "related": {"results": [{"browseId": "UCfriend", "title": "Friend", "thumbnails": []}]},
+    }
+
+    async def cached(key, ttl, method, *args, **kwargs):
+        assert method == "get_artist"
+        return page
+
+    monkeypatch.setattr(ytmusic, "_cached", cached)
+    body = client.get("/api/browse/artist/UCartist").json()
+    assert body["songs"][0]["id"] == TRACK
+    assert body["songs_playlist_id"] == "VLsongs"
+    assert [a["id"] for a in body["albums"]] == ["MPalbum"]
+    assert body["singles"][0]["title"] == "Single"
+    assert body["related"] == [{"id": "UCfriend", "name": "Friend", "thumbnail": None}]
+    assert (body["description"], body["subscribers"]) == ("Bio", "1.2M")
+
+
 def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkeypatch):
     from app.services import ytmusic
 

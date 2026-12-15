@@ -46,8 +46,8 @@ struct RootView: View {
             Text(downloads.lastError ?? "")
         }
         .animation(.spring(duration: 0.35), value: player.current?.id)
-        .sheet(isPresented: $showingNowPlaying) {
-            NowPlayingView().presentationDragIndicator(.visible)
+        .fullScreenCover(isPresented: $showingNowPlaying) {
+            NowPlayingView()
         }
         .sheet(item: Binding(get: { showingNowPlaying ? nil : playlistPresenter.track }, set: { playlistPresenter.track = $0 })) { track in
             AddToPlaylistView(track: track).presentationDetents([.medium, .large])

@@ -196,12 +196,23 @@ async def artist(channel_id: str) -> dict | None:
     data = await _cached(f"ytm:artist:{channel_id}", BROWSE_TTL, "get_artist", channel_id)
     if not data:
         return None
+    songs = data.get("songs") or {}
+
+    def shelf(key: str, normalize) -> list[dict]:
+        return [normalize(a) for a in (data.get(key) or {}).get("results") or [] if a.get("browseId")]
+
     return {
         "id": channel_id,
         "name": data.get("name"),
         "thumbnail": best_thumbnail(data.get("thumbnails") or []),
-        "songs": _tracks((data.get("songs") or {}).get("results")),
-        "albums": [_normalize_album(a) for a in (data.get("albums") or {}).get("results", []) if a.get("browseId")],
+        "description": data.get("description"),
+        "subscribers": data.get("subscribers"),
+        "views": data.get("views"),
+        "songs_playlist_id": songs.get("browseId"),
+        "songs": _tracks(songs.get("results")),
+        "albums": shelf("albums", _normalize_album),
+        "singles": shelf("singles", _normalize_album),
+        "related": shelf("related", _normalize_artist),
     }
 
 
