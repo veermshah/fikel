@@ -179,7 +179,11 @@ final class DownloadManager {
             downloadedIds.insert(track.id)
             tracks.insert(track, at: 0)
             bytesUsed += Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            if let lyrics = try? await api.lyrics(for: track.id) { storeLyrics(lyrics, for: track.id) }
+            Task { [weak self, api, id = track.id] in
+                if let lyrics = try? await api.lyrics(for: id) {
+                    self?.storeLyrics(lyrics, for: id)
+                }
+            }
         } catch {
             context.rollback()
             try? FileManager.default.removeItem(at: destination)

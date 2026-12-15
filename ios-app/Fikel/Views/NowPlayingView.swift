@@ -160,7 +160,11 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
             }
         } else {
-            ContentUnavailableView("Nothing playing", systemImage: "music.note")
+            ContentUnavailableView {
+                Label("Nothing playing", systemImage: "music.note")
+            } actions: {
+                Button("Close") { dismiss() }
+            }
         }
     }
 
