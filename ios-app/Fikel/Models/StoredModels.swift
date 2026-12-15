@@ -36,6 +36,7 @@ final class PendingEvent {
     var position: Double?
     var duration: Double?
     var timestamp: Date
+    var trackData: Data?
 
     init(_ payload: EventPayload) {
         trackId = payload.trackId
@@ -43,9 +44,11 @@ final class PendingEvent {
         position = payload.position
         duration = payload.duration
         timestamp = payload.timestamp
+        trackData = payload.track.flatMap { try? JSONEncoder().encode($0) }
     }
 
     var payload: EventPayload {
-        EventPayload(trackId: trackId, type: type, position: position, duration: duration, timestamp: timestamp)
+        EventPayload(trackId: trackId, type: type, position: position, duration: duration, timestamp: timestamp,
+                     track: trackData.flatMap { try? JSONDecoder().decode(TrackMeta.self, from: $0) })
     }
 }

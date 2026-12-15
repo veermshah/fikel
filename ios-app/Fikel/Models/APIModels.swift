@@ -99,8 +99,13 @@ struct ArtistDetail: Codable {
     var id: String
     var name: String?
     var thumbnail: String?
+    var description: String?
+    var subscribers: String?
+    var songsPlaylistId: String?
     var songs: [Track]
     var albums: [AlbumSummary]
+    var singles: [AlbumSummary]?
+    var related: [ArtistSummary]?
 }
 
 struct RemotePlaylistDetail: Codable {

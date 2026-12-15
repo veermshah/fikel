@@ -147,6 +147,17 @@ async def artist(channel_id: str, session: AsyncSession = Depends(get_session)):
     return await _browse(session, await ytmusic.artist(channel_id), "songs")
 
 
+@router.get("/tracks/{video_id}/artist")
+async def track_artist(video_id: str, session: AsyncSession = Depends(get_session)):
+    check_video_id(video_id)
+    track = await session.get(Track, video_id)
+    primary = track.artist.split(",")[0].strip() if track and track.artist else None
+    found = await ytmusic.track_artist(video_id, primary)
+    if not found or not found.get("id"):
+        raise HTTPException(status_code=404, detail="Artist not found on YouTube Music")
+    return found
+
+
 @router.get("/browse/playlist/{playlist_id}")
 async def playlist(playlist_id: str, session: AsyncSession = Depends(get_session)):
     return await _browse(session, await ytmusic.playlist(playlist_id), "tracks")

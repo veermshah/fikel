@@ -34,6 +34,8 @@ final class HomeViewModel {
         do {
             home = try await api.home(exploration: exploration, refresh: refresh)
             error = nil
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
             self.error = error.localizedDescription
         }
@@ -46,6 +48,7 @@ final class SearchViewModel {
     enum Mode: String, CaseIterable, Identifiable {
         case standard = "Standard"
         case vibe = "Vibe"
+        case downloads = "Downloads"
         var id: String { rawValue }
     }
 
@@ -60,7 +63,9 @@ final class SearchViewModel {
     func search(api: APIClient, debounce: Bool = true) {
         task?.cancel()
         let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else {
+        guard !query.isEmpty, mode != .downloads else {
+            isLoading = false
+            error = nil
             results = nil
             vibe = nil
             return
@@ -73,6 +78,7 @@ final class SearchViewModel {
             defer { isLoading = false }
             do {
                 switch mode {
+                case .downloads: return
                 case .standard: results = try await api.search(query)
                 case .vibe: vibe = try await api.vibeSearch(query)
                 }

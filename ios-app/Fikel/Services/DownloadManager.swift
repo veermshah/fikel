@@ -5,6 +5,14 @@ import SwiftData
 @MainActor
 @Observable
 final class DownloadManager {
+    func matching(_ filter: String) -> [Track] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return tracks }
+        return tracks.filter { track in
+            [track.title, track.artist, track.album ?? ""].contains { $0.localizedStandardContains(query) }
+        }
+    }
+
     private struct Snapshot: Codable {
         let pending: [Track]
         let failures: [Failure]
@@ -29,6 +37,8 @@ final class DownloadManager {
     private let session: URLSession
     private var active: Task<Void, Never>?
     private var queueFile: URL { directory.appending(path: "queue.json") }
+    private var lyricsDirectory: URL { directory.appending(path: "lyrics", directoryHint: .isDirectory) }
+    private func lyricsFile(_ trackId: String) -> URL { lyricsDirectory.appending(path: "\(trackId).json") }
 
     init(api: APIClient, context: ModelContext,
          directory: URL = URL.applicationSupportDirectory.appending(path: "Downloads", directoryHint: .isDirectory),
@@ -169,11 +179,29 @@ final class DownloadManager {
             downloadedIds.insert(track.id)
             tracks.insert(track, at: 0)
             bytesUsed += Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            Task { [weak self, api, id = track.id] in
+                if let lyrics = try? await api.lyrics(for: id) {
+                    self?.storeLyrics(lyrics, for: id)
+                }
+            }
         } catch {
             context.rollback()
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
+    }
+
+    func savedLyrics(for trackId: String) -> LyricsResponse? {
+        guard let data = try? Data(contentsOf: lyricsFile(trackId)) else { return nil }
+        return try? JSONDecoder().decode(LyricsResponse.self, from: data)
+    }
+
+    /// Keeps lyrics beside a downloaded song so they show offline.
+    func storeLyrics(_ lyrics: LyricsResponse, for trackId: String) {
+        guard downloadedIds.contains(trackId), lyrics.found || lyrics.instrumental,
+              let data = try? JSONEncoder().encode(lyrics) else { return }
+        try? FileManager.default.createDirectory(at: lyricsDirectory, withIntermediateDirectories: true)
+        try? data.write(to: lyricsFile(trackId), options: .atomic)
     }
 
     func remove(_ track: Track) { remove(ids: [track.id]) }
@@ -190,6 +218,7 @@ final class DownloadManager {
             for item in try context.fetch(FetchDescriptor<DownloadedTrack>()) where ids.contains(item.id) {
                 let url = directory.appending(path: item.fileName)
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                try? FileManager.default.removeItem(at: lyricsFile(item.id))
                 context.delete(item)
             }
             try context.save()

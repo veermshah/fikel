@@ -139,6 +139,19 @@ async def watch_playlist(video_id: str, limit: int = 25, pace: bool = False) -> 
     return _tracks((data or {}).get("tracks"))
 
 
+async def track_artist(video_id: str, name: str | None = None) -> dict | None:
+    """The artist page for a song's primary credit, preferring YouTube Music's own artist link."""
+    seed = next((t for t in await watch_playlist(video_id, limit=5) if t["id"] == video_id), None)
+    if seed and (seed.get("artist_channel_id") or "").startswith("UC"):
+        return {"id": seed["artist_channel_id"], "name": seed["primary_artist"]}
+    name = (seed or {}).get("primary_artist") or name
+    if not name:
+        return None
+    artists = [_normalize_artist(a) for a in await search(name, "artists", 5) if a.get("browseId")]
+    wanted = artist_key(name)
+    return next((a for a in artists if artist_key(a["name"] or "") == wanted), None)
+
+
 async def song(video_id: str, pace: bool = False) -> dict | None:
     data = await _cached(f"ytm:song:{video_id}", SONG_TTL, "get_song", video_id, pace=pace)
     return normalize_track((data or {}).get("videoDetails"))
@@ -183,12 +196,23 @@ async def artist(channel_id: str) -> dict | None:
     data = await _cached(f"ytm:artist:{channel_id}", BROWSE_TTL, "get_artist", channel_id)
     if not data:
         return None
+    songs = data.get("songs") or {}
+
+    def shelf(key: str, normalize) -> list[dict]:
+        return [normalize(a) for a in (data.get(key) or {}).get("results") or [] if a.get("browseId")]
+
     return {
         "id": channel_id,
         "name": data.get("name"),
         "thumbnail": best_thumbnail(data.get("thumbnails") or []),
-        "songs": _tracks((data.get("songs") or {}).get("results")),
-        "albums": [_normalize_album(a) for a in (data.get("albums") or {}).get("results", []) if a.get("browseId")],
+        "description": data.get("description"),
+        "subscribers": data.get("subscribers"),
+        "views": data.get("views"),
+        "songs_playlist_id": songs.get("browseId"),
+        "songs": _tracks(songs.get("results")),
+        "albums": shelf("albums", _normalize_album),
+        "singles": shelf("singles", _normalize_album),
+        "related": shelf("related", _normalize_artist),
     }
 
 

@@ -113,6 +113,62 @@ def test_radio_excludes_seed_and_queue(client):
     assert all(t["stream_url"] == f"/api/stream/{t['id']}" for t in tracks)
 
 
+def test_track_artist_prefers_linked_channel_then_searches_by_name(client, monkeypatch):
+    from app.services import ytmusic
+
+    linked = {"videoId": TRACK, "title": "Song", "artists": [{"name": "Linked", "id": "UClinked"}, {"name": "Guest", "id": "UCguest"}]}
+    unlinked = {**linked, "artists": [{"name": "Searched Artist"}]}
+    seeds = [linked]
+
+    async def watch_playlist(video_id, limit=25, pace=False):
+        return [ytmusic.normalize_track(seed) for seed in seeds]
+
+    async def search(query, filter=None, limit=20):
+        assert (query, filter) == ("Searched Artist", "artists")
+        return [{"browseId": "UCother", "artist": "Other"}, {"browseId": "UCsearched", "artist": "Searched Artist"}]
+
+    monkeypatch.setattr(ytmusic, "watch_playlist", watch_playlist)
+    monkeypatch.setattr(ytmusic, "search", search)
+    assert client.get(f"/api/tracks/{TRACK}/artist").json() == {"id": "UClinked", "name": "Linked"}
+    seeds[0] = unlinked
+    assert client.get(f"/api/tracks/{TRACK}/artist").json()["id"] == "UCsearched"
+    seeds[0] = {**linked, "artists": [{"name": "Unknown Credit"}]}
+    monkeypatch.setattr(ytmusic, "search", lambda *a, **k: _async([{"browseId": "UCother", "artist": "Other"}]))
+    assert client.get(f"/api/tracks/{TRACK}/artist").status_code == 404
+
+
+async def _async(value):
+    return value
+
+
+def test_artist_page_includes_singles_related_artists_and_details(client, monkeypatch):
+    from app.services import ytmusic
+
+    page = {
+        "name": "Artist",
+        "description": "Bio",
+        "subscribers": "1.2M",
+        "thumbnails": [{"url": "https://img/a.jpg", "width": 900}],
+        "songs": {"browseId": "VLsongs", "results": [{"videoId": TRACK, "title": "Song", "artists": [{"name": "Artist"}]}]},
+        "albums": {"results": [{"browseId": "MPalbum", "title": "Album", "year": "2024"}, {"title": "No id"}]},
+        "singles": {"results": [{"browseId": "MPsingle", "title": "Single", "year": "2025"}]},
+        "related": {"results": [{"browseId": "UCfriend", "title": "Friend", "thumbnails": []}]},
+    }
+
+    async def cached(key, ttl, method, *args, **kwargs):
+        assert method == "get_artist"
+        return page
+
+    monkeypatch.setattr(ytmusic, "_cached", cached)
+    body = client.get("/api/browse/artist/UCartist").json()
+    assert body["songs"][0]["id"] == TRACK
+    assert body["songs_playlist_id"] == "VLsongs"
+    assert [a["id"] for a in body["albums"]] == ["MPalbum"]
+    assert body["singles"][0]["title"] == "Single"
+    assert body["related"] == [{"id": "UCfriend", "name": "Friend", "thumbnail": None}]
+    assert (body["description"], body["subscribers"]) == ("Bio", "1.2M")
+
+
 def test_search_includes_local_tracks_and_keeps_remote_categories(client, monkeypatch):
     from app.services import ytmusic
 
@@ -243,3 +299,36 @@ def test_import_takeout(client):
     assert response.status_code == 202
     assert response.json()["total"] == 1
     assert client.post("/api/import/youtube").status_code == 400
+
+
+def test_prepare_only_warms_known_tracks_once(client, monkeypatch, tmp_path):
+    from app.routers import media
+
+    warmed = []
+    path = tmp_path / 'pick.m4a'
+
+    async def cache(video_id):
+        warmed.append(video_id)
+        path.write_bytes(b'abcdef')
+        return path
+
+    async def no_delay():
+        pass
+
+    monkeypatch.setattr(media, 'jitter', no_delay)
+    monkeypatch.setattr(media, 'ensure_cached', cache)
+    monkeypatch.setattr(media.ytdlp, 'cached_audio_path', lambda key: path if key in warmed else None)
+    assert client.post(f'/api/prepare/{TRACK}').status_code == 404
+    client.post('/api/events', json={'track_id': TRACK, 'type': 'like'}).raise_for_status()
+    for _ in range(2):
+        assert client.post(f'/api/prepare/{TRACK}').status_code == 202
+    assert warmed == [TRACK]
+    response = client.get(f'/api/stream/{TRACK}', headers={'Range': 'bytes=0-1'})
+    assert response.status_code == 206
+    assert response.content == b'ab'
+
+
+def test_rapid_like_then_unlike_removes_library_item(client):
+    events = [{"track_id": TRACK, "type": action} for action in ("like", "unlike", "like", "unlike")]
+    client.post("/api/events", json={"events": events}).raise_for_status()
+    assert client.get("/api/library").json()["tracks"] == []

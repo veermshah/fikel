@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import MediaPlayer
 import Observation
@@ -15,13 +16,19 @@ final class PlayerService {
     private(set) var isBuffering = false
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
-    var autoplay = true
+    var autoplay = true {
+        didSet {
+            if autoplay { Task { await extendRadio() } }
+        }
+    }
     var exploration: Double = UserDefaults.standard.object(forKey: "exploration") as? Double ?? 0.35 {
         didSet { UserDefaults.standard.set(exploration, forKey: "exploration") }
     }
 
     var lastError: String?
-    var likedIds: Set<String> = []
+    private var libraryIDs: Set<String>?
+    private var likeChanges: [String: Bool]
+    private(set) var recentLikes: [Track] = []
 
     private let api: APIClient
     private let telemetry: TelemetryService
@@ -32,16 +39,23 @@ final class PlayerService {
     private var observations: [NSKeyValueObservation] = []
     private var radioSeed: String?
     private var queueID = UUID()
-    private var fetchingRadio: UUID?
+    private var radioTask: Task<Void, Never>?
+    private(set) var generatingQueue = false
     var allowsRadio: Bool { radioSeed != nil }
+    private var activity: Activity<PlaybackAttributes>?
+    private var activityUpdate: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
 
     init(api: APIClient, telemetry: TelemetryService, downloads: DownloadManager) {
         self.api = api
         self.telemetry = telemetry
+        likeChanges = telemetry.pendingLikes
         self.downloads = downloads
         player.automaticallyWaitsToMinimizeStalling = true
+        for previous in Activity<PlaybackAttributes>.activities {
+            Task { await previous.end(nil, dismissalPolicy: .immediate) }
+        }
         configureAudioSession()
         configureRemoteCommands()
         observePlayer()
@@ -52,6 +66,9 @@ final class PlayerService {
     func play(_ tracks: [Track], startAt index: Int = 0, radio: Bool = true) {
         guard tracks.indices.contains(index) else { return }
         reportSkipIfNeeded()
+        radioTask?.cancel()
+        radioTask = nil
+        generatingQueue = false
         queueID = UUID()
         if !radio || !allowsRadio { history.removeAll() }
         else if let current { history.append(current) }
@@ -59,13 +76,13 @@ final class PlayerService {
         upcoming = Array(tracks[(index + 1)...])
         radioSeed = radio ? tracks[index].id : nil
         rebuildPlayerQueue()
-        player.play()
+        player.playImmediately(atRate: 1)
         didStart()
     }
 
     func startRadio(from track: Track) {
+        autoplay = true
         play([track], radio: true)
-        Task { await extendRadio(force: true) }
     }
 
     func playNext(_ track: Track) {
@@ -89,7 +106,7 @@ final class PlayerService {
     }
 
     func togglePlayPause() {
-        if isPlaying { player.pause() } else { player.play() }
+        if player.timeControlStatus == .paused { player.play() } else { player.pause() }
     }
 
     func next() {
@@ -106,6 +123,12 @@ final class PlayerService {
         advance()
     }
 
+    func playUpcoming(at index: Int) {
+        guard upcoming.indices.contains(index) else { return }
+        upcoming.removeFirst(index)
+        next()
+    }
+
     func previous() {
         if position > 3 || history.isEmpty {
             seek(to: 0)
@@ -114,7 +137,7 @@ final class PlayerService {
         if let current { upcoming.insert(current, at: 0) }
         current = history.removeLast()
         rebuildPlayerQueue()
-        player.play()
+        player.playImmediately(atRate: 1)
         didStart()
     }
 
@@ -124,12 +147,24 @@ final class PlayerService {
         updateNowPlaying()
     }
 
-    func isLiked(_ track: Track) -> Bool { likedIds.contains(track.id) || (track.liked ?? false) && !unlikedIds.contains(track.id) }
-    private var unlikedIds: Set<String> = []
+    func updateLibrary(_ tracks: [Track]) {
+        libraryIDs = Set(tracks.map(\.id))
+        let pending = telemetry.pendingLikes
+        likeChanges = likeChanges.filter { id, value in
+            pending[id] != nil || libraryIDs?.contains(id) != value
+        }
+        recentLikes.removeAll { libraryIDs?.contains($0.id) == true }
+    }
+
+    func isLiked(_ track: Track) -> Bool {
+        likeChanges[track.id] ?? libraryIDs?.contains(track.id) ?? track.liked ?? false
+    }
 
     func toggleLike(_ track: Track) {
         let liked = !isLiked(track)
-        if liked { likedIds.insert(track.id); unlikedIds.remove(track.id) } else { likedIds.remove(track.id); unlikedIds.insert(track.id) }
+        likeChanges[track.id] = liked
+        recentLikes.removeAll { $0.id == track.id }
+        if liked { recentLikes.insert(track, at: 0) }
         telemetry.record(liked ? "like" : "unlike", track: track)
         MPRemoteCommandCenter.shared().likeCommand.isActive = liked
     }
@@ -148,7 +183,7 @@ final class PlayerService {
         var options: [String: Any] = [:]
         if !api.token.isEmpty { options["AVURLAssetHTTPHeaderFieldsKey"] = ["Authorization": "Bearer \(api.token)"] }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
-        item.preferredForwardBufferDuration = 30
+        item.preferredForwardBufferDuration = 5
         itemTracks[ObjectIdentifier(item)] = track
         return item
     }
@@ -163,7 +198,10 @@ final class PlayerService {
     }
 
     private func syncLookahead() {
+        defer { if activity != nil { updateActivity() } }
         let items = player.items()
+        if upcoming.count < 3 { Task { await extendRadio() } }
+        if items.count == 2, itemTracks[ObjectIdentifier(items[1])] == upcoming.first { return }
         for item in items.dropFirst() {
             player.remove(item)
             itemTracks.removeValue(forKey: ObjectIdentifier(item))
@@ -171,7 +209,6 @@ final class PlayerService {
         if let next = upcoming.first, let item = playerItem(for: next), let last = player.items().last {
             player.insert(item, after: last)
         }
-        if upcoming.count < 3 { Task { await extendRadio() } }
     }
 
     private func advance() {
@@ -217,6 +254,7 @@ final class PlayerService {
         if upcoming.isEmpty {
             current = nil
             isPlaying = false
+            updateActivity()
             guard allowsRadio else {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
                 return
@@ -235,7 +273,7 @@ final class PlayerService {
         }
         current = upcoming.removeFirst()
         // AVQueuePlayer already advanced to the preloaded item.
-        if let playing = player.items().first, itemTracks[ObjectIdentifier(playing)]?.id != current?.id {
+        if player.items().first.flatMap({ itemTracks[ObjectIdentifier($0)] })?.id != current?.id {
             rebuildPlayerQueue()
             player.play()
         } else {
@@ -246,21 +284,35 @@ final class PlayerService {
 
     /// Infinite queue: keep appending radio recommendations seeded from the current track.
     private func extendRadio(force: Bool = false) async {
+        guard let radioSeed, autoplay, force || upcoming.count < 3 else { return }
+        if let radioTask {
+            await radioTask.value
+            return
+        }
         let id = queueID
-        guard let radioSeed, autoplay, fetchingRadio != id, force || upcoming.count < 3 else { return }
         let seed = current?.id ?? radioSeed
-        fetchingRadio = id
-        defer { if fetchingRadio == id { fetchingRadio = nil } }
+        generatingQueue = true
+        let task = Task { await fetchRecommendations(seed: seed, id: id) }
+        radioTask = task
+        await task.value
+        if id == queueID {
+            radioTask = nil
+            generatingQueue = false
+        }
+    }
+
+    private func fetchRecommendations(seed: String, id: UUID) async {
         let exclude = (history.map(\.id) + [seed] + upcoming.map(\.id))
         do {
             let response = try await api.radio(seed: seed, exploration: exploration, exclude: exclude)
             guard id == queueID, autoplay else { return }
-            let known = Set(exclude)
-            let fresh = response.tracks.filter { !known.contains($0.id) }
+            var known = Set(exclude + upcoming.map(\.id) + history.map(\.id))
+            if let current { known.insert(current.id) }
+            let fresh = response.tracks.filter { known.insert($0.id).inserted }
             guard !fresh.isEmpty else { return }
             let wasEmpty = upcoming.isEmpty
             upcoming.append(contentsOf: fresh)
-            if wasEmpty { syncLookahead() }
+            if wasEmpty, current != nil { syncLookahead() }
         } catch {
             guard id == queueID else { return }
             lastError = "Couldn't extend the queue: \(error.localizedDescription)"
@@ -368,7 +420,30 @@ final class PlayerService {
         }
     }
 
+    func updateActivity() {
+        activityUpdate?.cancel()
+        guard let current else {
+            if let activity { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
+            activity = nil
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackAttributes.ContentState(
+            title: String(current.title.prefix(120)), artist: String(current.artist.prefix(100)),
+            next: upcoming.first.map { String($0.title.prefix(120)) },
+            started: Date.now.addingTimeInterval(-position), duration: duration,
+            elapsed: position, playing: isPlaying, buffering: isBuffering
+        )
+        let content = ActivityContent(state: state, staleDate: isPlaying && duration > 0 ? state.end : nil)
+        if let activity, activity.activityState == .active || activity.activityState == .stale {
+            activityUpdate = Task { await activity.update(content) }
+        } else if UIApplication.shared.applicationState == .active {
+            activity = try? Activity.request(attributes: PlaybackAttributes(), content: content)
+        }
+    }
+
     private func updateNowPlaying() {
+        updateActivity()
         guard let current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

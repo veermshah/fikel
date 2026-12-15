@@ -3,35 +3,80 @@ import SwiftUI
 struct HomeView: View {
     @Environment(APIClient.self) private var api
     @Environment(PlayerService.self) private var player
+    @Environment(DownloadManager.self) private var downloads
+    @AppStorage("showDownloads") private var showDownloads = false
     @State private var model = HomeViewModel()
     @State private var recentPlaylists: [PlaylistSummary] = []
     @State private var showingImport = false
 
     var body: some View {
-        @Bindable var player = player
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Picker("Exploration", selection: Binding(
-                    get: { ExplorationLevel.nearest(player.exploration) },
-                    set: { player.exploration = $0.rawValue }
-                )) {
-                    ForEach(ExplorationLevel.allCases) { Text($0.label).tag($0) }
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform").font(.title2.weight(.black)).foregroundStyle(Theme.gradient)
+                    Text("Fikel").font(.system(size: 26, weight: .heavy)).tracking(-0.6)
+                    Spacer()
+                    AudioRoutePicker().frame(width: 40, height: 40)
+                    Button { showingImport = true } label: {
+                        Image(systemName: "square.and.arrow.down").font(.title3).frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel("Import from YouTube Music")
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal)
+                .padding(.bottom, -14)
 
-                if let home = model.home {
-                    if home.needsImport {
-                        ImportCallout { showingImport = true }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if !downloads.tracks.isEmpty || showDownloads {
+                            Button { showDownloads.toggle() } label: {
+                                Label("Downloads", systemImage: "arrow.down.circle.fill")
+                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 9)
+                                    .foregroundStyle(showDownloads ? Color.black : .white)
+                                    .background(showDownloads ? Color.white : Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                        ForEach(ExplorationLevel.allCases) { level in
+                            let selected = !showDownloads && ExplorationLevel.nearest(player.exploration) == level
+                            Button {
+                                showDownloads = false
+                                player.exploration = level.rawValue
+                            } label: {
+                                Text(level.label).font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14).padding(.vertical, 9)
+                                    .foregroundStyle(selected ? Color.black : .white)
+                                    .background(selected ? Color.white : Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
-                    if !home.mixes.isEmpty || !recentPlaylists.isEmpty {
-                        quickPicks(mixes: home.mixes)
+                    .padding(.horizontal)
+                }
+
+                if showDownloads || (model.home == nil && model.error != nil && !downloads.tracks.isEmpty) {
+                    VStack(spacing: 12) {
+                        if !showDownloads, let error = model.error {
+                            ErrorBanner(message: "Can’t reach your Fikel server, so Home is showing downloads. \(error)") {
+                                Task { await reload() }
+                            }
+                        }
+                        HStack {
+                            Text("On this iPhone").font(.title.bold())
+                            Spacer()
+                            Button("Shuffle") { player.play(downloads.tracks.shuffled(), radio: false) }
+                                .disabled(downloads.tracks.isEmpty)
+                        }
+                        if downloads.tracks.isEmpty {
+                            Text("Download songs from the song menu to play them offline.").foregroundStyle(.secondary)
+                        }
+                        LazyVStack(spacing: 12) { LocalSongs(tracks: downloads.tracks) }
                     }
-                    if let first = home.mixes.first {
-                        FeaturedMixCard(mix: first)
-                            .padding(.horizontal)
-                    }
-                    ForEach(home.mixes.dropFirst()) { mix in
+                    .padding(.horizontal)
+                } else if let home = model.home {
+                    let picks = HomeView.picks(from: home.mixes)
+                    if !picks.isEmpty { quickPicks(picks) }
+                    if home.needsImport { ImportCallout { showingImport = true } }
+                    if !recentPlaylists.isEmpty { playlists }
+                    ForEach(home.mixes) { mix in
                         MixShelf(mix: mix)
                     }
                     if let artists = home.topArtists, !artists.isEmpty {
@@ -51,23 +96,20 @@ struct HomeView: View {
             .padding(.vertical)
             .padding(.bottom, 80)
         }
+        .background(alignment: .top) {
+            LinearGradient(colors: [Theme.accent2.opacity(0.35), Theme.accent.opacity(0.08), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 360)
+                .ignoresSafeArea()
+        }
         .background(Theme.background)
-        .navigationTitle("Fikel")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showingImport = true } label: { Image(systemName: "square.and.arrow.down") }
-                    .accessibilityLabel("Import from YouTube Music")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .refreshable { await reload(refresh: true) }
-        .task(id: player.exploration) { await reload() }
+        .task(id: showDownloads ? nil : player.exploration) { await reload() }
         .sheet(isPresented: $showingImport, onDismiss: { Task { await reload(refresh: true) } }) { ImportView() }
-        .overlay(alignment: .top) {
-            if model.isLoading && model.home != nil { ProgressView().padding(.top, 4) }
-        }
     }
 
     private func reload(refresh: Bool = false) async {
+        guard !showDownloads else { return }
         async let loadHome: Void = model.load(api: api, exploration: player.exploration, refresh: refresh)
         if let playlists = try? await api.playlists(), !Task.isCancelled {
             recentPlaylists = Array(playlists.prefix(3))
@@ -75,38 +117,82 @@ struct HomeView: View {
         await loadHome
     }
 
-    private func quickPicks(mixes: [Mix]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Quick picks").font(.title3.bold())
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(recentPlaylists) { playlist in
-                    NavigationLink {
-                        PlaylistDetailView(id: playlist.id)
-                    } label: {
-                        quickPick(playlist.name, artwork: playlist.artworkUrl.flatMap(URL.init(string:)))
-                    }
-                }
-                ForEach(mixes.prefix(3)) { mix in
-                    NavigationLink {
-                        TrackListView(title: mix.title, subtitle: mix.subtitle, tracks: mix.tracks)
-                    } label: {
-                        quickPick(mix.title, artwork: mix.tracks.first?.artworkURL)
-                    }
-                }
+    // Interleave mixes so the first page reflects several listening habits.
+    static func picks(from mixes: [Mix]) -> [Track] {
+        var seen = Set<String>()
+        var tracks: [Track] = []
+        let shelves = mixes.map { mix in
+            mix.tracks.filter { $0.cached == true } + mix.tracks.filter { $0.cached != true }
+        }
+        for index in 0..<(shelves.map { $0.count }.max() ?? 0) {
+            for shelf in shelves where shelf.indices.contains(index) {
+                let track = shelf[index]
+                if seen.insert(track.id).inserted { tracks.append(track) }
+                if tracks.count == 20 { return tracks }
             }
-            .buttonStyle(.plain)
+        }
+        return tracks
+    }
+
+    private func quickPicks(_ tracks: [Track]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Start radio from a song").font(.footnote).foregroundStyle(.white.opacity(0.6))
+                    Text("Quick picks").font(.system(size: 26, weight: .bold))
+                }
+                Spacer()
+                Button("Play all") { player.play(tracks) }
+                    .font(.subheadline.bold()).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.white)
+            }
+            .padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(stride(from: 0, to: tracks.count, by: 4)), id: \.self) { start in
+                        VStack(spacing: 14) {
+                            ForEach(tracks.dropFirst(start).prefix(4)) { track in
+                                TrackRow(track: track, play: { player.startRadio(from: track) })
+                            }
+                        }
+                        .containerRelativeFrame(.horizontal) { width, _ in min(width * 0.88, 440) }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+        }
+        .task(id: tracks.prefix(4).map(\.id)) {
+            for track in tracks.prefix(4) where track.cached != true && !downloads.isDownloaded(track) {
+                guard !Task.isCancelled else { return }
+                try? await api.prepare(track.id)
+            }
+        }
+    }
+
+    private var playlists: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your playlists").font(.system(size: 22, weight: .bold))
+            ForEach(recentPlaylists) { playlist in
+                NavigationLink {
+                    PlaylistDetailView(id: playlist.id)
+                } label: {
+                    quickPick(playlist.name, artwork: playlist.artworkUrl.flatMap(URL.init(string:)))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal)
     }
 
     private func quickPick(_ title: String, artwork: URL?) -> some View {
         HStack(spacing: 8) {
-            ArtworkView(url: artwork, size: 44, cornerRadius: 5, placeholderKey: title)
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            ArtworkView(url: artwork, size: 52, cornerRadius: 0, placeholderKey: title)
+            Text(title).font(.subheadline.weight(.bold)).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(6)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -131,45 +217,6 @@ private struct ImportCallout: View {
     }
 }
 
-private struct FeaturedMixCard: View {
-    @Environment(PlayerService.self) private var player
-    let mix: Mix
-
-    var body: some View {
-        NavigationLink {
-            TrackListView(title: mix.title, subtitle: mix.subtitle, tracks: mix.tracks)
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                HStack(spacing: -30) {
-                    ForEach(mix.tracks.prefix(4)) { track in
-                        ArtworkView(url: track.artworkURL, size: 110, cornerRadius: 12, placeholderKey: track.id)
-                            .shadow(color: .black.opacity(0.4), radius: 8)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 12)
-                .padding(.bottom, 70)
-                .opacity(0.9)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(mix.title).font(.title.bold())
-                    Text(mix.subtitle ?? "").font(.subheadline).foregroundStyle(.white.opacity(0.8))
-                }
-                .foregroundStyle(.white)
-                .padding(18)
-                Button { player.play(mix.tracks) } label: {
-                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.black)
-                        .frame(width: 56, height: 56).background(.white, in: Circle())
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(18)
-            }
-            .frame(height: 220)
-            .background(Theme.gradient(for: mix.id), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct MixShelf: View {
     @Environment(PlayerService.self) private var player
     let mix: Mix
@@ -181,7 +228,7 @@ private struct MixShelf: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(mix.title).font(.title3.bold())
+                        Text(mix.title).font(.system(size: 22, weight: .bold))
                         if let subtitle = mix.subtitle, !subtitle.isEmpty {
                             Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -198,11 +245,11 @@ private struct MixShelf: View {
                     ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { index, track in
                         Button { player.play(mix.tracks, startAt: index) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                ArtworkView(url: track.artworkURL, size: 140, cornerRadius: 10, placeholderKey: track.id)
-                                Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                ArtworkView(url: track.artworkURL, size: 158, cornerRadius: 4, placeholderKey: track.id)
+                                Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(track.artist).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                             }
-                            .frame(width: 140)
+                            .frame(width: 158, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { TrackMenuItems(track: track) }

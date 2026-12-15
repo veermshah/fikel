@@ -16,6 +16,8 @@ settings:
 targets:
   Fikel:
     type: application
+    dependencies:
+      - target: FikelActivity
     platform: iOS
     sources:
       - path: Fikel
@@ -30,6 +32,17 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+  FikelActivity:
+    type: app-extension
+    platform: iOS
+    sources: [FikelActivity, Fikel/Models/PlaybackAttributes.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.veermshah.fikel.activity
+        INFOPLIST_FILE: FikelActivity/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
   FikelTests:
     type: bundle.unit-test
     platform: iOS

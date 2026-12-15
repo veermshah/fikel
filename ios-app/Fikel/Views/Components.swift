@@ -29,16 +29,39 @@ struct TrackRow: View {
     let track: Track
     var showArtwork = true
     var subtitle: String? = nil
+    var play: (() -> Void)?
+    var showMenu = true
 
     var body: some View {
         HStack(spacing: 12) {
+            if let play {
+                Button(action: play) { details }
+                    .buttonStyle(.plain)
+            } else {
+                details
+            }
+            if showMenu {
+                TrackMenu(track: track) {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .contextMenu { TrackMenuItems(track: track) }
+    }
+
+    private var details: some View {
+        HStack(spacing: 12) {
             if showArtwork {
-                ArtworkView(url: track.artworkURL, size: 48, cornerRadius: 6, placeholderKey: track.id)
+                ArtworkView(url: track.artworkURL, size: 52, cornerRadius: 4, placeholderKey: track.id)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(player.current?.id == track.id ? Theme.accent : .primary)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(player.current?.id == track.id ? Theme.accent : .white)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     if downloads.isQueued(track) {
@@ -46,19 +69,15 @@ struct TrackRow: View {
                     } else if downloads.isDownloaded(track) {
                         Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.accent)
                     }
-                    Text(subtitle ?? track.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle ?? track.artist).font(.system(size: 14)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if let duration = track.duration {
+            if play == nil, let duration = track.duration {
                 Text(duration.mmss).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            TrackMenu(track: track) {
-                Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 32).contentShape(Rectangle())
             }
         }
         .contentShape(Rectangle())
-        .contextMenu { TrackMenuItems(track: track) }
     }
 }
 
@@ -151,6 +170,7 @@ struct TrackListView: View {
                     HStack(spacing: 12) {
                         Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent)
+                            .foregroundStyle(.black)
                         Button { player.play(tracks.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered)
                         DownloadAllButton(tracks: tracks)
@@ -187,5 +207,16 @@ struct ErrorBanner: View {
         }
         .padding()
         .frame(maxWidth: .infinity)
+    }
+}
+
+struct LocalSongs: View {
+    @Environment(PlayerService.self) private var player
+    let tracks: [Track]
+
+    var body: some View {
+        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            TrackRow(track: track, play: { player.play(tracks, startAt: index, radio: false) })
+        }
     }
 }

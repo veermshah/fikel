@@ -65,6 +65,11 @@ final class APIClient {
         return url
     }
 
+    func prepare(_ id: String) async throws {
+        let request = try request("api/prepare/\(id)", method: "POST")
+        _ = try await session.data(for: request)
+    }
+
     func streamURL(for trackId: String) throws -> URL { try url("api/stream/\(trackId)", includeToken: true) }
     func downloadURL(for trackId: String) throws -> URL { try url("api/download/\(trackId)", includeToken: true) }
 
@@ -153,9 +158,20 @@ final class APIClient {
     func lyrics(for trackId: String) async throws -> LyricsResponse { try await get("api/lyrics/\(trackId)") }
     func album(_ id: String) async throws -> AlbumDetail { try await get("api/browse/album/\(id)") }
     func artist(_ id: String) async throws -> ArtistDetail { try await get("api/browse/artist/\(id)") }
+    func artist(for trackId: String) async throws -> ArtistSummary { try await get("api/tracks/\(trackId)/artist") }
     func remotePlaylist(_ id: String) async throws -> RemotePlaylistDetail { try await get("api/browse/playlist/\(id)") }
 
-    func library() async throws -> [Track] { (try await get("api/library") as TrackList).tracks }
+    func library() async throws -> [Track] {
+        var tracks: [Track] = []
+        while true {
+            let page: TrackList = try await get("api/library", query: [
+                URLQueryItem(name: "offset", value: String(tracks.count)),
+                URLQueryItem(name: "limit", value: "500")
+            ])
+            tracks.append(contentsOf: page.tracks)
+            if page.tracks.count < 500 { return tracks }
+        }
+    }
 
     func setLiked(_ track: Track, liked: Bool) async throws {
         if liked {
